@@ -4,17 +4,42 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-14
+
+### Added
+- **Horizon-Style Profile Viewer**:
+  - Added a dedicated left character sidebar showing a 104×104 avatar (with Horizon Portrait support & live status dot), character name & custom title, action buttons (`PM`, `Reload`, `F-List`, `Bookmark`, `Add/Remove Friend`) directly below the avatar, Quick Info (Age, Gender, Orientation, Dom/Sub Role, Position, Species, Furry Preference, Language, Created, Last Updated, Last Online, Views, Timezone), inline Memo editor, and clickable **Character List (Alts)** with avatars.
+  - Reorganized the **Info** tab into multi-column category cards grouped by F-List's `infotag_groups` (*General details*, *RPing preferences*, *Sexual details*, *Contact details*, etc.).
+- **Modernized Character Search**:
+  - Single-column filterable category list (**Kinks** max 5, **Genders**, **Orientations**, **Languages**, **Furry Preferences**, **Roles**, **Positions**) with all options hidden until searched (plus a **Show all** toggle), removable active filter chips, and persistent **Search History**.
+  - Results styled like the Friends list: **Looking for RP** characters display larger elevated cards with 56×56 profile pics and full BBCode status text, while all other statuses render as compact single-line rows, with live name/status filtering and a **Looking only** toggle.
+- **Cross-Platform Symbol Font Coverage**:
+  - Bundled `NotoSansSymbols-Regular.ttf` and `NotoSansSymbols2-Regular.ttf` plus Windows (`seguisym.ttf`, `segoeui.ttf`, `seguiemj.ttf`, `arial.ttf`) and macOS system fallbacks so status circles, typing indicator (`✎`), gender markers, and UI symbols render cleanly on Windows with zero missing-glyph squares.
+
+### Changed
+- **Uploaded Image BBCode Format**: Uploaded images now insert `[url=<link>]Image[/url]` instead of repeating the URL as the link text, preventing F-List from appending `[domain.com]` and breaking the tag.
+- **DM Inline Embed Privacy**: Inline image/video embeds in DMs now only load automatically for friends and bookmarks; links from other users fall back to hover-to-preview.
+- **Mouse Hover & Cursor Feedback**: Enabled pointing-hand cursor across all clickable widgets, widened and highlighted resizable sidebar dividers on hover/drag, and added distinct hover vs. selected states on Character Select cards.
+
+### Fixed
+- **Ad-Heavy Channel Avatar Blinking**: Switched `ImageCache` LRU eviction from per-lookup ticks to per-frame tracking, raised `MAX_RAM_TEXTURES` to 2400, and protected all textures rendered in the last 2 frames from eviction so avatars and eicons never thrash or blink.
+- **X11 / XWayland Dead-Key Input**: Translated orphan `ImeEvent::Commit` events into normal `Event::Text` so `'`, `"`, `~`, `^`, and accented characters type reliably at any cursor position in `egui` `TextEdit`.
+- **Hover Preview Card Blinking**: Made the top-left Character Hover Preview Card pointer-transparent (`Sense::empty()`) and added smart corner dodging (shifts to top-right when the cursor is in the top-left zone) so it never blocks or flickers over hovered elements.
+- **Character Search Mapping Keys**: Fixed Roles (`subdom`) and Languages (`languagepreference`) mapping list lookups and wired Positions (`position`) into `FKS` requests.
+
+---
+
+## [0.2.0] - 2026-12-14
 
 ### Added
 - **Image Uploader (Drag-and-Drop, `Ctrl+V` Paste & Toolbar Button)**:
   - Drag and drop images onto any DM or channel (with a drop overlay) or paste clipboard images directly into the chat input (`wl-paste` on Wayland + `arboard` on X11/Windows/macOS).
-  - Live chunked upload progress bar above the chat input with automatic BBCode `[url=...][/url]` link insertion.
+  - Live chunked upload progress bar above the chat input with automatic BBCode link insertion.
   - Built-in **Catbox** (`catbox.moe`) and **ImgChest** (`api.imgchest.com`) providers, plus **ShareX Custom Uploader (`.sxcu`)** support (file import, JSON paste, `$json:...$` / `{json:...}` / `$response$` URL extraction).
   - Optional smart image optimization before upload (Lanczos3 resize, opaque PNG/BMP → JPEG conversion, preserving alpha PNGs and animated GIFs).
   - New **Settings → Image Uploader** tab with provider selection, credential fields, `.sxcu` management, and a live **Test** button.
 - **Top-Left Character Hover Preview Card**:
-  - Hovering over any character's name or avatar (chat messages, Console events, `[user]` / `[icon]` tags, DM header, PM list, and friends/members list) displays a sleek foreground card in the top-left of the window showing their 76×76 profile pic (including Horizon Portraits), bold gender-colored name, status, gender, Friend/Bookmark/Chat Op badges, memo, and full BBCode status text.
+  - Hovering over any character's name or avatar displays a foreground card showing their 76×76 profile pic (including Horizon Portraits), bold gender-colored name, status, gender, Friend/Bookmark/Chat Op badges, memo, and full BBCode status text.
 - **True Bold Font Rendering**:
   - Bundled `NotoSans-Bold.ttf` with a dedicated `bold` font family (and automatic bold-sibling lookup for custom UI fonts) so bold character names and `[b]` BBCode render with real bold weight.
 
