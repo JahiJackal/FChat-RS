@@ -1821,21 +1821,29 @@ fn show_profile_viewer(
                         ui.spacing_mut().item_spacing.x = 12.0;
 
                         // ─── LEFT CHARACTER SIDEBAR (Horizon style) ─────────────────
-                        egui::Frame::new()
-                            .fill(palette.sidebar_bg)
-                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
-                            .corner_radius(7.0)
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                let sb_inner_w = (sidebar_w - 20.0).max(160.0);
-                                ui.set_min_size(Vec2::new(sb_inner_w, (total_body_h - 20.0).max(120.0)));
-                                ui.set_max_size(Vec2::new(sb_inner_w, (total_body_h - 20.0).max(120.0)));
-
-                                ScrollArea::vertical()
-                                    .id_salt(("prof_sidebar_scroll", prof.id))
-                                    .auto_shrink([false, false])
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(sidebar_w, total_body_h),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                egui::Frame::new()
+                                    .fill(palette.sidebar_bg)
+                                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                                    .corner_radius(7.0)
+                                    .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
-                                        ui.set_width(sb_inner_w);
+                                        let sb_inner_w = (sidebar_w - 20.0).max(160.0);
+                                        let sb_inner_h = (total_body_h - 20.0).max(120.0);
+                                        ui.set_min_size(Vec2::new(sb_inner_w, sb_inner_h));
+                                        ui.set_max_size(Vec2::new(sb_inner_w, sb_inner_h));
+
+                                        ScrollArea::vertical()
+                                            .id_salt(("prof_sidebar_scroll", prof.id))
+                                            .max_width(sb_inner_w)
+                                            .max_height(sb_inner_h)
+                                            .auto_shrink([false, false])
+                                            .show(ui, |ui| {
+                                                let sb_content_w = (sb_inner_w - 12.0).max(140.0);
+                                                ui.set_width(sb_content_w);
 
                                         let online_char = session
                                             .as_deref()
@@ -2199,7 +2207,9 @@ fn show_profile_viewer(
                                             }
                                         }
                                     });
-                            });
+                                });
+                            },
+                        );
 
                         // ─── RIGHT MAIN CONTENT AREA (Tabs: Overview / Info / Images) ───
                         ui.vertical(|ui| {
