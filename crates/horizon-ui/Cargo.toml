@@ -32,3 +32,6 @@ uuid.workspace = true
 rfd.workspace = true
 directories.workspace = true
 url.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["x11"] }

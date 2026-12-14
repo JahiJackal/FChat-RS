@@ -39,13 +39,32 @@ fn main() -> eframe::Result {
         .with_app_id("fchat-rs")
         .with_title("F-Chat RS — Native F-Chat Client")
         .with_inner_size([1280.0, 820.0])
-        .with_min_inner_size([760.0, 520.0]);
+        .with_min_inner_size([760.0, 520.0])
+        .with_drag_and_drop(true);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
     }
 
+    // winit 0.30 only implements file drag-and-drop on X11/XWayland (not native Wayland).
+    // Prefer XWayland when DISPLAY is available so dragging images into conversations works seamlessly.
+    #[cfg(target_os = "linux")]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> =
+        if std::env::var_os("FCHAT_FORCE_WAYLAND").is_none()
+            && std::env::var_os("DISPLAY").is_some()
+        {
+            Some(Box::new(|builder| {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                builder.with_x11();
+            }))
+        } else {
+            None
+        };
+    #[cfg(not(target_os = "linux"))]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = None;
+
     let options = eframe::NativeOptions {
         viewport,
+        event_loop_builder,
         ..Default::default()
     };
 
