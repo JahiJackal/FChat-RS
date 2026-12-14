@@ -2869,7 +2869,7 @@ fn show_settings(
                     }
                     ui.checkbox(
                         &mut up.wrap_in_url_tag,
-                        "Wrap uploaded link in [url=...][/url] BBCode tag",
+                        "Wrap uploaded link in [url=...]Image[/url] BBCode tag",
                     );
                 }
                 _ => {}

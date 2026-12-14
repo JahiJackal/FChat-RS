@@ -1289,7 +1289,7 @@ impl eframe::App for HorizonApp {
         }
         for done in completed_uploads {
             let snippet = if done.wrap_in_url_tag {
-                format!("[url={}]{}[/url]", done.url, done.url)
+                format!("[url={}]Image[/url]", done.url)
             } else {
                 done.url
             };
@@ -5568,6 +5568,15 @@ fn render_chat_message_group(
         egui::Margin::symmetric(8, 4)
     };
 
+    let allow_dm_embeds = is_dm
+        && sess
+            .active_conversation()
+            .partner
+            .as_deref()
+            .and_then(|p| sess.get_character(p))
+            .map(|c| c.is_friend || c.is_character_friend || c.is_bookmarked)
+            .unwrap_or(false);
+
     let sender_color = sess
         .get_character(&first.sender)
         .map(|c| palette.gender_color(c.effective_gender(), general.colorblind_mode))
@@ -5619,7 +5628,7 @@ fn render_chat_message_group(
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
-                                        hover_preview_links: !is_dm,
+                                        hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
                                     };
@@ -5655,7 +5664,7 @@ fn render_chat_message_group(
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
-                                        hover_preview_links: !is_dm,
+                                        hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
                                     };
@@ -5711,7 +5720,7 @@ fn render_chat_message_group(
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
-                                        hover_preview_links: !is_dm,
+                                        hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
                                     };
@@ -5722,7 +5731,7 @@ fn render_chat_message_group(
                             }
                         });
 
-                        if is_dm && msg.msg_type != LogMessageType::Event {
+                        if allow_dm_embeds && msg.msg_type != LogMessageType::Event {
                             let urls = extract_urls(&nodes);
                             if !urls.is_empty() {
                                 if let Some(act) = render_dm_media_embeds(
@@ -5769,7 +5778,7 @@ fn render_chat_message_group(
                                 images,
                                 revealed_spoilers,
                                 scope_id: &scope,
-                                hover_preview_links: !is_dm,
+                                hover_preview_links: !allow_dm_embeds,
                                 inlines: None,
                                 underline_users: !is_console,
                             };
@@ -5897,7 +5906,7 @@ fn render_chat_message_group(
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
-                                        hover_preview_links: !is_dm,
+                                        hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
                                     };
@@ -5905,7 +5914,7 @@ fn render_chat_message_group(
                                         push_bbcode_action(act, actions);
                                     }
 
-                                    if is_dm && msg.msg_type != LogMessageType::Event {
+                                    if allow_dm_embeds && msg.msg_type != LogMessageType::Event {
                                         let urls = extract_urls(&nodes);
                                         if !urls.is_empty() {
                                             if let Some(act) = render_dm_media_embeds(
