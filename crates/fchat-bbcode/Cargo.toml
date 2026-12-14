@@ -1,0 +1,8 @@
+[package]
+name = "fchat-bbcode"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+regex.workspace = true

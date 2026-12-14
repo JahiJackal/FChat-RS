@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux-appimage:
+    name: Build Linux AppImage
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            pkg-config \
+            librsvg2-bin \
+            file
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package AppImage
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VERSION="${{ github.event.inputs.tag }}"
+          fi
+
+          rm -rf AppDir
+          mkdir -p AppDir/usr/bin \
+                   AppDir/usr/share/applications \
+                   AppDir/usr/share/icons/hicolor/256x256/apps \
+                   AppDir/usr/share/icons/hicolor/scalable/apps
+
+          install -Dm755 target/release/fchat-rs AppDir/usr/bin/fchat-rs
+          install -Dm644 assets/icon.png AppDir/fchat-rs.png
+          install -Dm644 assets/icon.png AppDir/usr/share/icons/hicolor/256x256/apps/fchat-rs.png
+          install -Dm644 assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/fchat-rs.svg
+
+          cat > AppDir/fchat-rs.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=F-Chat RS
+          GenericName=F-Chat Client
+          Comment=Native Rust F-Chat Client
+          Exec=fchat-rs
+          Icon=fchat-rs
+          Terminal=false
+          Categories=Network;Chat;InstantMessaging;
+          Keywords=fchat;flist;horizon;chat;rp;
+          StartupWMClass=fchat-rs
+          StartupNotify=true
+          EOF
+          cp AppDir/fchat-rs.desktop AppDir/usr/share/applications/fchat-rs.desktop
+
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          export PATH="${HERE}/usr/bin:${PATH}"
+          exec "${HERE}/usr/bin/fchat-rs" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          curl -fSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool.AppImage
+
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
+            AppDir "F-Chat-RS-${VERSION}-x86_64.AppImage"
+          chmod +x "F-Chat-RS-${VERSION}-x86_64.AppImage"
+
+      - name: Upload Linux AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: F-Chat-RS-*-x86_64.AppImage
+
+  build-windows:
+    name: Build Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $version = "${{ github.event.inputs.tag }}"
+          }
+          $zipName = "F-Chat-RS-$version-windows-x86_64.zip"
+          Compress-Archive -Path "target/release/fchat-rs.exe" -DestinationPath $zipName -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: F-Chat-RS-*-windows-x86_64.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux-appimage, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+          name: F-Chat RS ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: dist/*

@@ -1,0 +1,32 @@
+[package]
+name = "horizon-ui"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "fchat-rs"
+path = "src/main.rs"
+
+[dependencies]
+fchat-protocol = { path = "../fchat-protocol" }
+fchat-bbcode = { path = "../fchat-bbcode" }
+fchat-storage = { path = "../fchat-storage" }
+fchat-core = { path = "../fchat-core" }
+eframe.workspace = true
+egui.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+image.workspace = true
+rodio.workspace = true
+notify-rust.workspace = true
+open.workspace = true
+rustls.workspace = true
+uuid.workspace = true
+rfd.workspace = true
+directories.workspace = true
+url.workspace = true
