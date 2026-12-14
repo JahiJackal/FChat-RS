@@ -2070,7 +2070,7 @@ fn show_profile_viewer(
                                                         49 => "Language",
                                                         _ => "Info",
                                                     });
-                                                let val = resolve_infotag_value(raw_val, mappings);
+                                                let val = resolve_infotag_value(Some(id), raw_val, mappings);
                                                 if !val.trim().is_empty() {
                                                     render_sidebar_quick_info(
                                                         ui, label, &val, palette,
@@ -2398,7 +2398,7 @@ fn show_profile_viewer(
                         let label = meta
                             .map(|it| it.name.clone())
                             .unwrap_or_else(|| format!("Tag #{k}"));
-                        let val = resolve_infotag_value(v, mappings);
+                        let val = resolve_infotag_value(tag_id, v, mappings);
                         if val.trim().is_empty() {
                             continue;
                         }
@@ -2524,12 +2524,26 @@ fn show_profile_viewer(
     }
 }
 
-fn resolve_infotag_value(raw: &str, mappings: Option<&MappingList>) -> String {
-    raw.parse::<u64>()
-        .ok()
-        .and_then(|id| mappings.and_then(|m| m.listitems.get(&id)))
-        .map(|li| li.value.clone())
-        .unwrap_or_else(|| raw.to_string())
+fn resolve_infotag_value(
+    tag_id: Option<u64>,
+    raw: &str,
+    mappings: Option<&MappingList>,
+) -> String {
+    let is_list = tag_id
+        .and_then(|id| mappings.and_then(|m| m.infotags.get(&id)))
+        .map(|it| it.kind == "list")
+        .unwrap_or(false);
+    if is_list {
+        if let Some(val) = raw
+            .parse::<u64>()
+            .ok()
+            .and_then(|id| mappings.and_then(|m| m.listitems.get(&id)))
+            .map(|li| li.value.clone())
+        {
+            return val;
+        }
+    }
+    raw.to_string()
 }
 
 fn format_unix_date(ts: i64) -> String {
