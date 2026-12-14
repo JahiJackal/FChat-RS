@@ -174,6 +174,48 @@ impl Default for ImageUploaderSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SavedSearch {
+    pub kinks: Vec<(u64, String)>,
+    pub genders: Vec<String>,
+    pub orientations: Vec<String>,
+    pub languages: Vec<String>,
+    pub furryprefs: Vec<String>,
+    pub roles: Vec<String>,
+    pub positions: Vec<String>,
+}
+
+impl SavedSearch {
+    pub fn is_empty(&self) -> bool {
+        self.kinks.is_empty()
+            && self.genders.is_empty()
+            && self.orientations.is_empty()
+            && self.languages.is_empty()
+            && self.furryprefs.is_empty()
+            && self.roles.is_empty()
+            && self.positions.is_empty()
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        for (_, name) in &self.kinks {
+            parts.push(name.clone());
+        }
+        parts.extend(self.genders.iter().cloned());
+        parts.extend(self.orientations.iter().cloned());
+        parts.extend(self.languages.iter().cloned());
+        parts.extend(self.furryprefs.iter().cloned());
+        parts.extend(self.roles.iter().cloned());
+        parts.extend(self.positions.iter().cloned());
+        if parts.is_empty() {
+            "(Empty search)".to_string()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralSettings {
@@ -214,6 +256,7 @@ pub struct GeneralSettings {
     pub gallery_mode: GalleryMode,
     pub gallery_thumb_size: f32,
     pub image_uploader: ImageUploaderSettings,
+    pub search_history: Vec<SavedSearch>,
 }
 
 impl Default for GeneralSettings {
@@ -256,6 +299,7 @@ impl Default for GeneralSettings {
             gallery_mode: GalleryMode::HoverGrid,
             gallery_thumb_size: 160.0,
             image_uploader: ImageUploaderSettings::default(),
+            search_history: Vec::new(),
         }
     }
 }

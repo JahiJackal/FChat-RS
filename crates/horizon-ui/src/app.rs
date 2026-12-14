@@ -1918,6 +1918,29 @@ impl eframe::App for HorizonApp {
         pending_actions.extend(modal_actions);
         self.execute_modal_actions(ctx, pending_actions);
 
+        // Top-left floating Character Hover Preview Card (works over main chat and Character Search)
+        if matches!(
+            self.modals.active,
+            ActiveModal::None | ActiveModal::CharacterSearch
+        ) {
+            if let Some(hovered_name) = get_hovered_character(ctx) {
+                if let Some(TabMode::Connected(sess)) =
+                    self.tabs.get(self.active_tab_idx).map(|t| &t.mode)
+                {
+                    render_character_hover_card(
+                        ctx,
+                        &hovered_name,
+                        sess,
+                        &self.memos,
+                        &self.general,
+                        &palette,
+                        &mut self.images,
+                        &mut self.revealed_spoilers,
+                    );
+                }
+            }
+        }
+
         // Auto-save general_settings.json immediately whenever any preference changes
         if let Ok(cur_json) = serde_json::to_string(&self.general) {
             if cur_json != self.last_saved_general_json {
@@ -4558,22 +4581,6 @@ fn render_chat_view(
             }
         });
 
-    // Top-left floating Character Hover Preview Card (non-interactive foreground overlay)
-    if modals.active == ActiveModal::None {
-        if let Some(hovered_name) = get_hovered_character(ctx) {
-            render_character_hover_card(
-                ctx,
-                &hovered_name,
-                sess,
-                memos,
-                general,
-                palette,
-                images,
-                revealed_spoilers,
-            );
-        }
-    }
-
     (actions, do_logout)
 }
 
@@ -5397,7 +5404,7 @@ fn render_character_hover_card(
     let card_width = 360.0_f32.min((screen.width() - 24.0).max(240.0));
 
     egui::Area::new(egui::Id::new("top_left_character_hover_card"))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Tooltip)
         .fixed_pos(card_pos)
         .interactable(false)
         .show(ctx, |ui| {
