@@ -8,6 +8,28 @@ use fchat_protocol::{eicon_url, inline_image_url, Character, ProfileInlineImage}
 use fchat_storage::ColorblindMode;
 use std::collections::{HashMap, HashSet};
 
+const HOVERED_CHAR_KEY: &str = "fchat_rs_hovered_character_card";
+
+/// Clear the hovered character for the current frame.
+pub fn clear_hovered_character(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(HOVERED_CHAR_KEY), None::<String>));
+}
+
+/// Mark a character name as hovered so the top-left character preview card displays them.
+pub fn mark_hovered_character(ctx: &egui::Context, name: &str) {
+    if !name.is_empty() {
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new(HOVERED_CHAR_KEY), Some(name.to_string()));
+        });
+    }
+}
+
+/// Read the character currently hovered this frame (if any).
+pub fn get_hovered_character(ctx: &egui::Context) -> Option<String> {
+    ctx.data(|d| d.get_temp::<Option<String>>(egui::Id::new(HOVERED_CHAR_KEY)))
+        .flatten()
+}
+
 #[derive(Debug, Clone)]
 pub enum BBCodeAction {
     LeftClickUser(String),
@@ -739,9 +761,10 @@ fn render_nodes(
                 if rctx.underline_users {
                     rt = rt.underline();
                 }
-                let resp = ui
-                    .add(egui::Label::new(rt).sense(Sense::click()))
-                    .on_hover_text(format!("{name} (Left-click: Profile • Right-click: Options)"));
+                let resp = ui.add(egui::Label::new(rt).sense(Sense::click()));
+                if resp.hovered() {
+                    mark_hovered_character(ui.ctx(), name);
+                }
                 if resp.clicked() {
                     *action = Some(BBCodeAction::LeftClickUser(name.clone()));
                 } else if resp.secondary_clicked() {
@@ -766,8 +789,10 @@ fn render_nodes(
             }
             BBCodeNode::Icon(name) => {
                 if let Some((tex, sz)) = rctx.images.get_or_load_avatar(ui.ctx(), name) {
-                    let resp = add_avatar_image(ui, &tex, sz, 40.0, 4.0, Sense::click())
-                        .on_hover_text(format!("{name} (Left-click: Profile • Right-click: Options)"));
+                    let resp = add_avatar_image(ui, &tex, sz, 40.0, 4.0, Sense::click());
+                    if resp.hovered() {
+                        mark_hovered_character(ui.ctx(), name);
+                    }
                     if resp.clicked() {
                         *action = Some(BBCodeAction::LeftClickUser(name.clone()));
                     } else if resp.secondary_clicked() {
