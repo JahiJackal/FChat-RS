@@ -790,116 +790,83 @@ fn show_character_search(
                     .map(|m| mapping_list_values(m, "position"))
                     .unwrap_or_default();
 
-                // 3-column Horizon-style filterable multi-select grid
-                let grid_h = (body_h - 62.0).max(240.0);
+                // Single-column vertical list of search filter categories (options hidden until searched)
+                let list_h = (body_h - 62.0).max(240.0);
                 ScrollArea::vertical()
                     .id_salt("search_filters_scroll")
-                    .max_height(grid_h)
+                    .max_height(list_h)
                     .show(ui, |ui| {
-                        let avail_w = ui.available_width();
-                        let cols = if avail_w >= 820.0 { 3 } else { 2 };
-                        let col_w = ((avail_w - (cols as f32 - 1.0) * 10.0) / cols as f32).max(210.0);
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 6.0;
 
-                        egui::Grid::new("horizon_search_filter_grid")
-                            .num_columns(cols)
-                            .spacing(Vec2::new(10.0, 10.0))
-                            .show(ui, |ui| {
-                                // 1. Kinks (max 5)
-                                render_kink_filter_card(
-                                    ui,
-                                    col_w,
-                                    mappings,
-                                    &mut modals.search_kink_query,
-                                    &mut modals.search_selected_kinks,
-                                    palette,
-                                );
-                                // 2. Genders
-                                render_filterable_select_card(
-                                    ui,
-                                    "sf_genders",
-                                    "Genders",
-                                    col_w,
-                                    &gender_opts,
-                                    &mut modals.search_filter_queries[0],
-                                    &mut modals.search_genders,
-                                    palette,
-                                );
-                                // 3. Orientations
-                                if cols == 3 {
-                                    render_filterable_select_card(
-                                        ui,
-                                        "sf_orientations",
-                                        "Orientations",
-                                        col_w,
-                                        &orientation_opts,
-                                        &mut modals.search_filter_queries[1],
-                                        &mut modals.search_orientations,
-                                        palette,
-                                    );
-                                    ui.end_row();
-                                } else {
-                                    ui.end_row();
-                                    render_filterable_select_card(
-                                        ui,
-                                        "sf_orientations",
-                                        "Orientations",
-                                        col_w,
-                                        &orientation_opts,
-                                        &mut modals.search_filter_queries[1],
-                                        &mut modals.search_orientations,
-                                        palette,
-                                    );
-                                }
-                                // 4. Languages
-                                render_filterable_select_card(
-                                    ui,
-                                    "sf_languages",
-                                    "Languages",
-                                    col_w,
-                                    &language_opts,
-                                    &mut modals.search_filter_queries[2],
-                                    &mut modals.search_languages,
-                                    palette,
-                                );
-                                if cols == 2 {
-                                    ui.end_row();
-                                }
-                                // 5. Furry Preferences
-                                render_filterable_select_card(
-                                    ui,
-                                    "sf_furryprefs",
-                                    "Furry Preferences",
-                                    col_w,
-                                    &furrypref_opts,
-                                    &mut modals.search_filter_queries[3],
-                                    &mut modals.search_furryprefs,
-                                    palette,
-                                );
-                                // 6. Roles (Dom/Sub)
-                                render_filterable_select_card(
-                                    ui,
-                                    "sf_roles",
-                                    "Roles",
-                                    col_w,
-                                    &role_opts,
-                                    &mut modals.search_filter_queries[4],
-                                    &mut modals.search_roles,
-                                    palette,
-                                );
-                                ui.end_row();
-                                // 7. Positions
-                                render_filterable_select_card(
-                                    ui,
-                                    "sf_positions",
-                                    "Positions",
-                                    col_w,
-                                    &position_opts,
-                                    &mut modals.search_filter_queries[5],
-                                    &mut modals.search_positions,
-                                    palette,
-                                );
-                                ui.end_row();
-                            });
+                        // 1. Kinks (max 5)
+                        render_kink_filter_card(
+                            ui,
+                            mappings,
+                            &mut modals.search_kink_query,
+                            &mut modals.search_selected_kinks,
+                            palette,
+                        );
+                        // 2. Genders
+                        render_filterable_select_card(
+                            ui,
+                            "sf_genders",
+                            "Genders",
+                            &gender_opts,
+                            &mut modals.search_filter_queries[0],
+                            &mut modals.search_genders,
+                            palette,
+                        );
+                        // 3. Orientations
+                        render_filterable_select_card(
+                            ui,
+                            "sf_orientations",
+                            "Orientations",
+                            &orientation_opts,
+                            &mut modals.search_filter_queries[1],
+                            &mut modals.search_orientations,
+                            palette,
+                        );
+                        // 4. Languages
+                        render_filterable_select_card(
+                            ui,
+                            "sf_languages",
+                            "Languages",
+                            &language_opts,
+                            &mut modals.search_filter_queries[2],
+                            &mut modals.search_languages,
+                            palette,
+                        );
+                        // 5. Furry Preferences
+                        render_filterable_select_card(
+                            ui,
+                            "sf_furryprefs",
+                            "Furry Preferences",
+                            &furrypref_opts,
+                            &mut modals.search_filter_queries[3],
+                            &mut modals.search_furryprefs,
+                            palette,
+                        );
+                        // 6. Roles (Dom/Sub)
+                        render_filterable_select_card(
+                            ui,
+                            "sf_roles",
+                            "Roles",
+                            &role_opts,
+                            &mut modals.search_filter_queries[4],
+                            &mut modals.search_roles,
+                            palette,
+                        );
+                        // 7. Positions
+                        render_filterable_select_card(
+                            ui,
+                            "sf_positions",
+                            "Positions",
+                            &position_opts,
+                            &mut modals.search_filter_queries[5],
+                            &mut modals.search_positions,
+                            palette,
+                        );
                     });
 
                 // Active filter summary chips ("Searching for ...")
@@ -1487,7 +1454,6 @@ fn render_removable_chips(
 
 fn render_kink_filter_card(
     ui: &mut egui::Ui,
-    width: f32,
     mappings: Option<&MappingList>,
     query: &mut String,
     selected: &mut Vec<(u64, String)>,
@@ -1497,74 +1463,105 @@ fn render_kink_filter_card(
         .fill(palette.panel_bg)
         .stroke(egui::Stroke::new(1.0_f32, palette.border))
         .corner_radius(6.0)
-        .inner_margin(egui::Margin::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_width((width - 18.0).max(180.0));
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("Kinks ({}/5)", selected.len()))
-                        .family(bold_font_family())
-                        .color(palette.text_primary),
+                ui.allocate_ui_with_layout(
+                    Vec2::new(150.0, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(format!("Kinks ({}/5)", selected.len()))
+                                .family(bold_font_family())
+                                .color(if selected.is_empty() {
+                                    palette.text_primary
+                                } else {
+                                    palette.accent_hover
+                                }),
+                        );
+                    },
+                );
+                ui.add(
+                    egui::TextEdit::singleline(query)
+                        .hint_text("Type to search kinks (max 5)...")
+                        .desired_width(ui.available_width()),
                 );
             });
-            ui.add_space(3.0);
-            ui.add(
-                egui::TextEdit::singleline(query)
-                    .hint_text("Filter kinks...")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(4.0);
 
-            ScrollArea::vertical()
-                .id_salt("sf_kinks_list")
-                .max_height(126.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    if let Some(map) = mappings {
-                        let q = query.trim().to_lowercase();
-                        let mut sorted_kinks: Vec<(u64, &str)> = map
-                            .kinks
-                            .iter()
-                            .map(|k| (k.id, k.name.as_str()))
-                            .collect();
-                        sorted_kinks.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
-                        let at_limit = selected.len() >= 5;
-                        let mut shown = 0usize;
-                        for (id, name) in sorted_kinks {
-                            let is_sel = selected.iter().any(|(sid, _)| *sid == id);
-                            if !is_sel && at_limit {
-                                continue;
-                            }
-                            if !q.is_empty() && !name.to_lowercase().contains(&q) && !is_sel {
-                                continue;
-                            }
-                            let mut checked = is_sel;
-                            if ui.checkbox(&mut checked, name).changed() {
-                                if checked && !is_sel && selected.len() < 5 {
-                                    selected.push((id, name.to_string()));
-                                } else if !checked {
-                                    selected.retain(|(sid, _)| *sid != id);
-                                }
-                            }
-                            shown += 1;
-                            if shown >= 80 && q.is_empty() {
-                                ui.label(
-                                    RichText::new("Type above to filter all kinks...")
+            if !selected.is_empty() {
+                ui.add_space(5.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                    let mut remove_idx: Option<usize> = None;
+                    for (i, (_, name)) in selected.iter().enumerate() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{name} ×"))
                                         .small()
-                                        .italics()
-                                        .color(palette.text_muted),
-                                );
-                                break;
-                            }
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(palette.accent),
+                            )
+                            .clicked()
+                        {
+                            remove_idx = Some(i);
                         }
-                    } else {
-                        ui.label(
-                            RichText::new("Loading kinks...")
-                                .small()
-                                .color(palette.text_muted),
-                        );
+                    }
+                    if let Some(i) = remove_idx {
+                        selected.remove(i);
                     }
                 });
+            }
+
+            let q = query.trim().to_lowercase();
+            if !q.is_empty() {
+                ui.add_space(5.0);
+                if selected.len() >= 5 {
+                    ui.label(
+                        RichText::new("Maximum of 5 kinks selected.")
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                } else if let Some(map) = mappings {
+                    let mut matches: Vec<(u64, &str)> = map
+                        .kinks
+                        .iter()
+                        .filter(|k| {
+                            k.name.to_lowercase().contains(&q)
+                                && !selected.iter().any(|(sid, _)| *sid == k.id)
+                        })
+                        .map(|k| (k.id, k.name.as_str()))
+                        .collect();
+                    matches.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+                    if matches.is_empty() {
+                        ui.label(
+                            RichText::new("No matching kinks.")
+                                .small()
+                                .italics()
+                                .color(palette.text_muted),
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                            for (id, name) in matches.into_iter().take(24) {
+                                if ui.small_button(format!("+ {name}")).clicked() {
+                                    selected.push((id, name.to_string()));
+                                    query.clear();
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                } else {
+                    ui.label(
+                        RichText::new("Loading kinks...")
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                }
+            }
         });
 }
 
@@ -1572,72 +1569,122 @@ fn render_filterable_select_card(
     ui: &mut egui::Ui,
     id_salt: &str,
     title: &str,
-    width: f32,
     options: &[String],
     query: &mut String,
     selected: &mut HashSet<String>,
     palette: &ThemePalette,
 ) {
+    let show_all_id = ui.make_persistent_id((id_salt, "show_all"));
+    let mut show_all = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(show_all_id).unwrap_or(false));
+
     egui::Frame::new()
         .fill(palette.panel_bg)
         .stroke(egui::Stroke::new(1.0_f32, palette.border))
         .corner_radius(6.0)
-        .inner_margin(egui::Margin::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_width((width - 18.0).max(180.0));
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let title_text = if selected.is_empty() {
-                    title.to_string()
-                } else {
-                    format!("{title} ({})", selected.len())
-                };
-                ui.label(
-                    RichText::new(title_text)
-                        .family(bold_font_family())
-                        .color(if selected.is_empty() {
-                            palette.text_primary
+                ui.allocate_ui_with_layout(
+                    Vec2::new(150.0, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let title_text = if selected.is_empty() {
+                            title.to_string()
                         } else {
-                            palette.accent_hover
-                        }),
-                );
-            });
-            ui.add_space(3.0);
-            ui.add(
-                egui::TextEdit::singleline(query)
-                    .hint_text(format!("Filter {}...", title.to_lowercase()))
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(4.0);
-
-            ScrollArea::vertical()
-                .id_salt(id_salt)
-                .max_height(126.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    if options.is_empty() {
+                            format!("{title} ({})", selected.len())
+                        };
                         ui.label(
-                            RichText::new("Loading...")
-                                .small()
-                                .color(palette.text_muted),
+                            RichText::new(title_text)
+                                .family(bold_font_family())
+                                .color(if selected.is_empty() {
+                                    palette.text_primary
+                                } else {
+                                    palette.accent_hover
+                                }),
                         );
-                        return;
-                    }
-                    let q = query.trim().to_lowercase();
-                    for val in options {
-                        let is_sel = selected.contains(val);
-                        if !q.is_empty() && !val.to_lowercase().contains(&q) && !is_sel {
-                            continue;
-                        }
-                        let mut chk = is_sel;
-                        if ui.checkbox(&mut chk, val).changed() {
-                            if chk {
-                                selected.insert(val.clone());
-                            } else {
-                                selected.remove(val);
-                            }
+                    },
+                );
+                let input_w = (ui.available_width() - 72.0).max(120.0);
+                ui.add(
+                    egui::TextEdit::singleline(query)
+                        .hint_text(format!("Type to search {}...", title.to_lowercase()))
+                        .desired_width(input_w),
+                );
+                if ui
+                    .small_button(if show_all { "Hide" } else { "Show all" })
+                    .clicked()
+                {
+                    show_all = !show_all;
+                    ui.ctx().data_mut(|d| d.insert_temp(show_all_id, show_all));
+                }
+            });
+
+            if !selected.is_empty() {
+                ui.add_space(5.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                    let mut sel_sorted: Vec<String> = selected.iter().cloned().collect();
+                    sel_sorted.sort();
+                    for val in sel_sorted {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{val} ×"))
+                                        .small()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(palette.accent),
+                            )
+                            .clicked()
+                        {
+                            selected.remove(&val);
                         }
                     }
                 });
+            }
+
+            let q = query.trim().to_lowercase();
+            if !q.is_empty() || show_all {
+                ui.add_space(5.0);
+                if options.is_empty() {
+                    ui.label(
+                        RichText::new("Loading options...")
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                } else {
+                    let matches: Vec<&String> = options
+                        .iter()
+                        .filter(|val| {
+                            !selected.contains(*val)
+                                && (q.is_empty() || val.to_lowercase().contains(&q))
+                        })
+                        .collect();
+                    if matches.is_empty() {
+                        ui.label(
+                            RichText::new("No matching options.")
+                                .small()
+                                .italics()
+                                .color(palette.text_muted),
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                            for val in matches {
+                                if ui.small_button(format!("+ {val}")).clicked() {
+                                    selected.insert(val.clone());
+                                    if !q.is_empty() {
+                                        query.clear();
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+            }
         });
 }
 
