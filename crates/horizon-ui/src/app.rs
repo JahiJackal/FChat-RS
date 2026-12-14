@@ -1707,25 +1707,32 @@ impl eframe::App for HorizonApp {
                                             .iter()
                                             .any(|p| p == name);
 
+                                        let card_id = ui.make_persistent_id(("char_sel_card", name));
+                                        let was_hov = ui
+                                            .ctx()
+                                            .data(|d| d.get_temp::<bool>(card_id).unwrap_or(false));
+                                        let card_fill = if is_selected {
+                                            palette.accent
+                                        } else if was_hov {
+                                            palette.sidebar_bg
+                                        } else {
+                                            palette.panel_bg
+                                        };
+                                        let card_stroke = if is_selected {
+                                            Stroke::new(1.5_f32, Color32::WHITE)
+                                        } else if was_hov {
+                                            Stroke::new(1.5_f32, palette.accent_hover)
+                                        } else {
+                                            Stroke::new(1.0_f32, palette.border)
+                                        };
                                         let resp = ui
                                             .allocate_ui_with_layout(
                                                 Vec2::new(card_outer_w, card_outer_h),
                                                 egui::Layout::top_down(egui::Align::Center),
                                                 |ui| {
                                                     egui::Frame::new()
-                                                        .fill(if is_selected {
-                                                            palette.accent
-                                                        } else {
-                                                            palette.panel_bg
-                                                        })
-                                                        .stroke(Stroke::new(
-                                                            1.0_f32,
-                                                            if is_selected {
-                                                                palette.accent_hover
-                                                            } else {
-                                                                palette.border
-                                                            },
-                                                        ))
+                                                        .fill(card_fill)
+                                                        .stroke(card_stroke)
                                                         .corner_radius(6.0)
                                                         .inner_margin(egui::Margin::same(6))
                                                         .show(ui, |ui| {
@@ -1751,7 +1758,7 @@ impl eframe::App for HorizonApp {
                                                                         sz,
                                                                         64.0,
                                                                         6.0,
-                                                                        Sense::hover(),
+                                                                        Sense::empty(),
                                                                     );
                                                                 } else {
                                                                     ui.allocate_space(Vec2::splat(
@@ -1790,6 +1797,9 @@ impl eframe::App for HorizonApp {
                                             .on_hover_text(format!(
                                                 "{name}\nDouble-click to connect • Right-click to pin"
                                             ));
+                                        ui.ctx().data_mut(|d| {
+                                            d.insert_temp(card_id, resp.hovered());
+                                        });
 
                                         if resp.clicked() {
                                             sel.selected = Some(name.clone());

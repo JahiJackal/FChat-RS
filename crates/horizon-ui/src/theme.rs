@@ -164,11 +164,25 @@ impl ThemePalette {
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.hovered.bg_fill = self.accent_hover;
         visuals.widgets.hovered.weak_bg_fill = self.border;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.5_f32, self.accent_hover);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(
+            1.5_f32,
+            if self.dark { Color32::WHITE } else { self.text_primary },
+        );
         visuals.widgets.active.bg_fill = self.accent;
+        visuals.widgets.active.bg_stroke = Stroke::new(2.0_f32, self.accent);
+        visuals.widgets.active.fg_stroke = Stroke::new(
+            2.0_f32,
+            if self.dark { Color32::WHITE } else { self.text_primary },
+        );
         visuals.window_stroke = Stroke::new(1.0_f32, self.border);
+        // Show pointing-hand cursor on all clickable widgets (buttons, cards, names, tabs)
+        visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.style()).clone();
+        // Widen the sidebar resize grab area so panel dividers are easy to discover
+        style.interaction.resize_grab_radius_side = 7.0;
         let sz = font_size.clamp(11.0, 22.0);
         style.text_styles.insert(
             egui::TextStyle::Body,
