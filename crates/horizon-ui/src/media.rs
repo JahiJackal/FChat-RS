@@ -17,8 +17,8 @@ const MAX_VIDEO_FRAMES: usize = 60;
 const MAX_EMBED_DIM: u32 = 720;
 const MAX_GALLERY_DIM: u32 = 2048;
 
-const MAX_RAM_TEXTURES: usize = 600;
-const EVICT_BATCH: usize = 64;
+const MAX_RAM_TEXTURES: usize = 2400;
+const EVICT_BATCH: usize = 128;
 const MAX_CONCURRENT_FETCHES: usize = 8;
 
 /// Revalidate cached F-List avatars in the background after 12 hours (using ETag / Last-Modified).
@@ -61,7 +61,7 @@ struct CachedTexture {
     started_at: Instant,
     size: [u32; 2],
     is_video: bool,
-    last_used_tick: u64,
+    last_used_frame: u64,
 }
 
 #[derive(Clone)]
@@ -181,7 +181,7 @@ pub struct ImageCache {
     failed_until: HashMap<String, Instant>,
     portrait_overrides: HashMap<String, String>,
     show_horizon_portraits: bool,
-    access_tick: u64,
+    current_frame: u64,
 }
 
 impl ImageCache {
@@ -213,7 +213,7 @@ impl ImageCache {
             failed_until: HashMap::new(),
             portrait_overrides,
             show_horizon_portraits: true,
-            access_tick: 0,
+            current_frame: 1,
         }
     }
 
@@ -267,6 +267,8 @@ impl ImageCache {
 
     /// Poll finished media loads/revalidations and upload them as egui textures.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.current_frame = self.current_frame.wrapping_add(1);
+        let frame = self.current_frame;
         let mut uploaded = false;
         while let Ok(res) = self.rx.try_recv() {
             match res {
@@ -296,8 +298,6 @@ impl ImageCache {
                         total += delay;
                         tex_frames.push((handle, delay));
                     }
-                    self.access_tick = self.access_tick.wrapping_add(1);
-                    let tick = self.access_tick;
                     self.loaded.insert(
                         url,
                         CachedTexture {
@@ -306,10 +306,9 @@ impl ImageCache {
                             started_at: Instant::now(),
                             size,
                             is_video,
-                            last_used_tick: tick,
+                            last_used_frame: frame,
                         },
                     );
-                    self.evict_lru_if_needed();
                     uploaded = true;
                 }
                 LoadResult::RevalidateDone { url } => {
@@ -322,6 +321,7 @@ impl ImageCache {
             }
         }
         if uploaded {
+            self.evict_lru_if_needed();
             ctx.request_repaint();
         }
     }
@@ -330,14 +330,21 @@ impl ImageCache {
         if self.loaded.len() <= MAX_RAM_TEXTURES {
             return;
         }
+        // Never evict textures that were actively rendered in the last 2 frames;
+        // this completely prevents thrashing/blinking on ad-heavy channels.
+        let min_protected_frame = self.current_frame.saturating_sub(2);
         let to_remove = (self.loaded.len() - MAX_RAM_TEXTURES + EVICT_BATCH).min(self.loaded.len());
-        let mut by_age: Vec<(String, u64)> = self
+        let mut candidates: Vec<(String, u64)> = self
             .loaded
             .iter()
-            .map(|(k, v)| (k.clone(), v.last_used_tick))
+            .filter(|(_, v)| v.last_used_frame < min_protected_frame)
+            .map(|(k, v)| (k.clone(), v.last_used_frame))
             .collect();
-        by_age.sort_unstable_by_key(|(_, tick)| *tick);
-        for (k, _) in by_age.into_iter().take(to_remove) {
+        if candidates.is_empty() {
+            return;
+        }
+        candidates.sort_unstable_by_key(|(_, f)| *f);
+        for (k, _) in candidates.into_iter().take(to_remove) {
             self.loaded.remove(&k);
         }
     }
@@ -352,10 +359,9 @@ impl ImageCache {
 
     /// Get or asynchronously fetch/decode an image or video link (resolves YouTube/X/Redgifs/Imgur/direct media).
     pub fn get_or_load_media(&mut self, ctx: &egui::Context, url: &str) -> MediaStatus {
-        self.access_tick = self.access_tick.wrapping_add(1);
-        let tick = self.access_tick;
+        let frame = self.current_frame;
         if let Some(entry) = self.loaded.get_mut(url) {
-            entry.last_used_tick = tick;
+            entry.last_used_frame = frame;
             let (tex, next_frame) = entry.current_texture();
             if let Some(wait) = next_frame {
                 ctx.request_repaint_after(wait);
