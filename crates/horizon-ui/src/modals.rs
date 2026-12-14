@@ -1748,7 +1748,7 @@ fn show_profile_viewer(
                     ui.set_min_size(inner_size);
                     ui.set_max_size(inner_size);
 
-                    // Top modal title & action bar
+                    // Top modal title bar (navigation + title + close; character actions live in the left sidebar)
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(modals.profile_history_idx > 0, egui::Button::new("◀"))
@@ -1775,88 +1775,10 @@ fn show_profile_viewer(
                         }
                         ui.label(
                             RichText::new(format!("Profile: {target}"))
-                                .strong()
+                                .family(bold_font_family())
                                 .size(general.font_size + 2.0)
                                 .color(palette.text_primary),
                         );
-                        ui.separator();
-                        if ui.button("↻ Reload").clicked() {
-                            actions.push(ModalAction::FetchProfile(target.clone()));
-                        }
-                        if ui.button("💬 Open PM").clicked() {
-                            if let Some(sess) = session.as_deref_mut() {
-                                let k = sess.ensure_private_conversation(&target);
-                                sess.select_conversation(&k);
-                                modals.gallery_lightbox_idx = None;
-                                modals.active = ActiveModal::None;
-                            }
-                        }
-                        if let Some(sess) = session.as_deref() {
-                            let is_bm = sess
-                                .get_character(&target)
-                                .map(|c| c.is_bookmarked)
-                                .unwrap_or(false);
-                            if ui
-                                .button(if is_bm { "★ Unbookmark" } else { "☆ Bookmark" })
-                                .clicked()
-                            {
-                                actions.push(ModalAction::ToggleBookmark {
-                                    name: target.clone(),
-                                    add: !is_bm,
-                                });
-                            }
-                            if let Some(prof_loaded) = profiles.get(&target_low) {
-                                if !prof_loaded.is_self
-                                    && !target.eq_ignore_ascii_case(&sess.own_character)
-                                    && prof_loaded.id > 0
-                                {
-                                    let is_char_friend = sess
-                                        .get_character(&target)
-                                        .map(|c| c.is_character_friend)
-                                        .unwrap_or(false);
-                                    if is_char_friend {
-                                        if ui
-                                            .button("✕ Remove Friend")
-                                            .on_hover_text(format!(
-                                                "Remove {target} from {}'s friends",
-                                                sess.own_character
-                                            ))
-                                            .clicked()
-                                        {
-                                            modals.profile_friend_status = Some((
-                                                target_low.clone(),
-                                                "Removing friend...".into(),
-                                                false,
-                                            ));
-                                            actions.push(ModalAction::RemoveFriend {
-                                                target_name: target.clone(),
-                                                target_id: prof_loaded.id,
-                                            });
-                                        }
-                                    } else if ui
-                                        .button("➕ Add Friend")
-                                        .on_hover_text(format!(
-                                            "Send friend request to {target} from {}",
-                                            sess.own_character
-                                        ))
-                                        .clicked()
-                                    {
-                                        modals.profile_friend_status = Some((
-                                            target_low.clone(),
-                                            "Sending friend request...".into(),
-                                            false,
-                                        ));
-                                        actions.push(ModalAction::SendFriendRequest {
-                                            target_name: target.clone(),
-                                            target_id: prof_loaded.id,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        if ui.button("🌐 Open on F-List").clicked() {
-                            actions.push(ModalAction::OpenUrl(profile_url(&target)));
-                        }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -1869,16 +1791,6 @@ fn show_profile_viewer(
                         });
                     });
                     ui.separator();
-
-                    if let Some((ref st_target, ref st_msg, is_err)) = modals.profile_friend_status
-                    {
-                        if st_target == &target_low {
-                            ui.colored_label(
-                                if is_err { palette.danger } else { palette.success },
-                                RichText::new(st_msg).small().strong(),
-                            );
-                        }
-                    }
 
                     if loading_profiles.contains(&target_low) {
                         ui.horizontal(|ui| {
@@ -1901,67 +1813,419 @@ fn show_profile_viewer(
                         modals.profile_memo_draft = prof.memo.clone().unwrap_or_default();
                     }
 
-                    ui.horizontal(|ui| {
-                        if let Some((tex, sz)) = images.get_or_load_avatar(ui.ctx(), &prof.name) {
-                            add_avatar_image(ui, &tex, sz, 72.0, 6.0, egui::Sense::hover());
-                        }
-                        ui.vertical(|ui| {
-                            ui.heading(&prof.name);
-                            if !prof.custom_title.is_empty() {
-                                ui.label(
-                                    RichText::new(&prof.custom_title)
-                                        .italics()
-                                        .color(palette.text_muted),
-                                );
-                            }
-                            ui.label(
-                                RichText::new(format!(
-                                    "Views: {} | ID: {}",
-                                    prof.views, prof.id
-                                ))
-                                .small()
-                                .color(palette.text_muted),
-                            );
-                            ui.horizontal(|ui| {
-                                ui.label("Memo:");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut modals.profile_memo_draft)
-                                        .desired_width(280.0),
-                                );
-                                if ui.button("Save Memo").clicked() {
-                                    actions.push(ModalAction::SaveMemo {
-                                        target_name: target.clone(),
-                                        target_id: prof.id,
-                                        note: modals.profile_memo_draft.clone(),
+                    let total_body_h = ui.available_height().max(160.0);
+                    let sidebar_w = 248.0_f32.min((inner_size.x * 0.30).max(200.0));
+                    let main_w = (inner_size.x - sidebar_w - 14.0).max(260.0);
+
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+
+                        // ─── LEFT CHARACTER SIDEBAR (Horizon style) ─────────────────
+                        egui::Frame::new()
+                            .fill(palette.sidebar_bg)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(7.0)
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                let sb_inner_w = (sidebar_w - 20.0).max(160.0);
+                                ui.set_min_size(Vec2::new(sb_inner_w, (total_body_h - 20.0).max(120.0)));
+                                ui.set_max_size(Vec2::new(sb_inner_w, (total_body_h - 20.0).max(120.0)));
+
+                                ScrollArea::vertical()
+                                    .id_salt(("prof_sidebar_scroll", prof.id))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_width(sb_inner_w);
+
+                                        let online_char = session
+                                            .as_deref()
+                                            .and_then(|s| s.get_character(&prof.name));
+                                        let char_gender = online_char
+                                            .map(|c| c.effective_gender())
+                                            .unwrap_or(Gender::None);
+                                        let char_status = online_char
+                                            .map(|c| c.status)
+                                            .unwrap_or(Status::Offline);
+                                        let name_col = if char_gender != Gender::None {
+                                            palette.gender_color(char_gender, general.colorblind_mode)
+                                        } else {
+                                            palette.text_primary
+                                        };
+
+                                        // Centered 104x104 avatar with corner status dot
+                                        ui.vertical_centered(|ui| {
+                                            let av_sz = 104.0_f32;
+                                            let (av_rect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(av_sz),
+                                                egui::Sense::empty(),
+                                            );
+                                            if let Some((tex, sz)) =
+                                                images.get_or_load_avatar(ui.ctx(), &prof.name)
+                                            {
+                                                let mut av_ui = ui.new_child(
+                                                    egui::UiBuilder::new().max_rect(av_rect),
+                                                );
+                                                add_avatar_image(
+                                                    &mut av_ui,
+                                                    &tex,
+                                                    sz,
+                                                    av_sz,
+                                                    8.0,
+                                                    egui::Sense::empty(),
+                                                );
+                                            } else {
+                                                ui.painter().rect_filled(
+                                                    av_rect,
+                                                    8.0,
+                                                    palette.panel_bg,
+                                                );
+                                            }
+                                            if char_status != Status::Offline {
+                                                let dot_center = egui::pos2(
+                                                    av_rect.max.x - 5.0,
+                                                    av_rect.max.y - 5.0,
+                                                );
+                                                ui.painter().circle_filled(
+                                                    dot_center,
+                                                    7.5,
+                                                    palette.sidebar_bg,
+                                                );
+                                                ui.painter().circle_filled(
+                                                    dot_center,
+                                                    5.2,
+                                                    palette.status_color(char_status),
+                                                );
+                                            }
+                                            ui.add_space(6.0);
+                                            ui.label(
+                                                RichText::new(&prof.name)
+                                                    .family(bold_font_family())
+                                                    .size((general.font_size + 2.5).clamp(15.0, 22.0))
+                                                    .color(name_col),
+                                            );
+                                            if !prof.custom_title.is_empty() {
+                                                ui.label(
+                                                    RichText::new(&prof.custom_title)
+                                                        .small()
+                                                        .italics()
+                                                        .color(palette.text_muted),
+                                                );
+                                            }
+                                            if char_status != Status::Offline {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} {}",
+                                                        status_glyph(char_status),
+                                                        char_status.display_name()
+                                                    ))
+                                                    .small()
+                                                    .color(palette.status_color(char_status)),
+                                                );
+                                            }
+                                        });
+
+                                        ui.add_space(8.0);
+
+                                        // Action buttons below avatar (Horizon sidebar style)
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                            if ui.button("💬 PM").clicked() {
+                                                if let Some(sess) = session.as_deref_mut() {
+                                                    let k = sess.ensure_private_conversation(&target);
+                                                    sess.select_conversation(&k);
+                                                    modals.gallery_lightbox_idx = None;
+                                                    modals.active = ActiveModal::None;
+                                                }
+                                            }
+                                            if ui
+                                                .button("↻ Reload")
+                                                .on_hover_text("Reload profile from F-List")
+                                                .clicked()
+                                            {
+                                                actions.push(ModalAction::FetchProfile(target.clone()));
+                                            }
+                                            if ui
+                                                .button("🌐 F-List")
+                                                .on_hover_text("Open profile in web browser")
+                                                .clicked()
+                                            {
+                                                actions.push(ModalAction::OpenUrl(profile_url(&target)));
+                                            }
+                                            if let Some(sess) = session.as_deref() {
+                                                let is_bm = sess
+                                                    .get_character(&target)
+                                                    .map(|c| c.is_bookmarked)
+                                                    .unwrap_or(false);
+                                                if ui
+                                                    .button(if is_bm {
+                                                        "★ Unbookmark"
+                                                    } else {
+                                                        "☆ Bookmark"
+                                                    })
+                                                    .clicked()
+                                                {
+                                                    actions.push(ModalAction::ToggleBookmark {
+                                                        name: target.clone(),
+                                                        add: !is_bm,
+                                                    });
+                                                }
+                                                if !prof.is_self
+                                                    && !target
+                                                        .eq_ignore_ascii_case(&sess.own_character)
+                                                    && prof.id > 0
+                                                {
+                                                    let is_char_friend = sess
+                                                        .get_character(&target)
+                                                        .map(|c| c.is_character_friend)
+                                                        .unwrap_or(false);
+                                                    if is_char_friend {
+                                                        if ui
+                                                            .button("✕ Remove Friend")
+                                                            .on_hover_text(format!(
+                                                                "Remove {target} from {}'s friends",
+                                                                sess.own_character
+                                                            ))
+                                                            .clicked()
+                                                        {
+                                                            modals.profile_friend_status = Some((
+                                                                target_low.clone(),
+                                                                "Removing friend...".into(),
+                                                                false,
+                                                            ));
+                                                            actions.push(ModalAction::RemoveFriend {
+                                                                target_name: target.clone(),
+                                                                target_id: prof.id,
+                                                            });
+                                                        }
+                                                    } else if ui
+                                                        .button("➕ Add Friend")
+                                                        .on_hover_text(format!(
+                                                            "Send friend request to {target} from {}",
+                                                            sess.own_character
+                                                        ))
+                                                        .clicked()
+                                                    {
+                                                        modals.profile_friend_status = Some((
+                                                            target_low.clone(),
+                                                            "Sending friend request...".into(),
+                                                            false,
+                                                        ));
+                                                        actions.push(
+                                                            ModalAction::SendFriendRequest {
+                                                                target_name: target.clone(),
+                                                                target_id: prof.id,
+                                                            },
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        });
+
+                                        if let Some((ref st_target, ref st_msg, is_err)) =
+                                            modals.profile_friend_status
+                                        {
+                                            if st_target == &target_low {
+                                                ui.add_space(4.0);
+                                                ui.colored_label(
+                                                    if is_err {
+                                                        palette.danger
+                                                    } else {
+                                                        palette.success
+                                                    },
+                                                    RichText::new(st_msg).small().strong(),
+                                                );
+                                            }
+                                        }
+
+                                        ui.add_space(6.0);
+                                        ui.separator();
+                                        ui.add_space(4.0);
+
+                                        // Quick Info block (Horizon sidebar quickInfoIds + timestamps)
+                                        // IDs: 1=Age, 3=Gender, 2=Orientation, 15=Dom/Sub Role, 41=Position,
+                                        //      9=Species, 29=Furry Pref, 49=Language, 25=Desired RP Length
+                                        const QUICK_INFO_IDS: [u64; 9] =
+                                            [1, 3, 2, 15, 41, 9, 29, 49, 25];
+                                        for id in QUICK_INFO_IDS {
+                                            if let Some(raw_val) = prof.infotags.get(&id.to_string()) {
+                                                let label = mappings
+                                                    .and_then(|m| m.infotags.get(&id))
+                                                    .map(|it| it.name.as_str())
+                                                    .unwrap_or(match id {
+                                                        1 => "Age",
+                                                        3 => "Gender",
+                                                        2 => "Orientation",
+                                                        15 => "Dom/Sub Role",
+                                                        41 => "Position",
+                                                        9 => "Species",
+                                                        29 => "Furry Preference",
+                                                        49 => "Language",
+                                                        _ => "Info",
+                                                    });
+                                                let val = resolve_infotag_value(raw_val, mappings);
+                                                if !val.trim().is_empty() {
+                                                    render_sidebar_quick_info(
+                                                        ui, label, &val, palette,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        if prof.created_at > 0 {
+                                            render_sidebar_quick_info(
+                                                ui,
+                                                "Created",
+                                                &format_unix_date(prof.created_at),
+                                                palette,
+                                            );
+                                        }
+                                        if prof.updated_at > 0 {
+                                            render_sidebar_quick_info(
+                                                ui,
+                                                "Last Updated",
+                                                &format_unix_date(prof.updated_at),
+                                                palette,
+                                            );
+                                        }
+                                        if let Some(last_on) = prof.last_online_at {
+                                            render_sidebar_quick_info(
+                                                ui,
+                                                "Last Online",
+                                                &format_unix_date(last_on),
+                                                palette,
+                                            );
+                                        }
+                                        render_sidebar_quick_info(
+                                            ui,
+                                            "Views",
+                                            &prof.views.to_string(),
+                                            palette,
+                                        );
+                                        if let Some(tz) = prof.timezone {
+                                            let tz_str = if tz > 0 {
+                                                format!("UTC+{tz}")
+                                            } else if tz < 0 {
+                                                format!("UTC{tz}")
+                                            } else {
+                                                "UTC".to_string()
+                                            };
+                                            render_sidebar_quick_info(
+                                                ui, "Timezone", &tz_str, palette,
+                                            );
+                                        }
+
+                                        // Inline Memo editor
+                                        ui.add_space(6.0);
+                                        ui.separator();
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            RichText::new("Memo")
+                                                .small()
+                                                .family(bold_font_family())
+                                                .color(palette.text_muted),
+                                        );
+                                        ui.add(
+                                            egui::TextEdit::multiline(&mut modals.profile_memo_draft)
+                                                .desired_rows(2)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text("Personal note about this character..."),
+                                        );
+                                        if ui.small_button("Save Memo").clicked() {
+                                            actions.push(ModalAction::SaveMemo {
+                                                target_name: target.clone(),
+                                                target_id: prof.id,
+                                                note: modals.profile_memo_draft.clone(),
+                                            });
+                                        }
+
+                                        // Character List (Alts)
+                                        if !prof.character_list.is_empty() {
+                                            ui.add_space(8.0);
+                                            ui.separator();
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "CHARACTERS ({})",
+                                                    prof.character_list.len()
+                                                ))
+                                                .small()
+                                                .family(bold_font_family())
+                                                .color(palette.text_muted),
+                                            );
+                                            ui.add_space(4.0);
+                                            for alt in &prof.character_list {
+                                                let alt_col = session
+                                                    .as_deref()
+                                                    .and_then(|s| s.get_character(alt))
+                                                    .map(|c| {
+                                                        palette.gender_color(
+                                                            c.effective_gender(),
+                                                            general.colorblind_mode,
+                                                        )
+                                                    })
+                                                    .unwrap_or(palette.text_primary);
+                                                let row_resp = ui
+                                                    .horizontal(|ui| {
+                                                        if let Some((tex, sz)) = images
+                                                            .get_or_load_avatar(ui.ctx(), alt)
+                                                        {
+                                                            add_avatar_image(
+                                                                ui,
+                                                                &tex,
+                                                                sz,
+                                                                22.0,
+                                                                3.0,
+                                                                egui::Sense::empty(),
+                                                            );
+                                                        }
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(alt)
+                                                                    .small()
+                                                                    .color(alt_col),
+                                                            )
+                                                            .truncate()
+                                                            .sense(egui::Sense::click()),
+                                                        )
+                                                    })
+                                                    .inner;
+                                                if row_resp.clicked() {
+                                                    actions
+                                                        .push(ModalAction::OpenProfile(alt.clone()));
+                                                } else if row_resp.secondary_clicked() {
+                                                    actions.push(ModalAction::OpenUserMenu(
+                                                        alt.clone(),
+                                                    ));
+                                                }
+                                            }
+                                        }
                                     });
-                                }
                             });
-                        });
-                    });
 
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut modals.profile_tab, 0, "Overview");
-                        ui.selectable_value(
-                            &mut modals.profile_tab,
-                            1,
-                            format!("Info ({})", prof.infotags.len()),
-                        );
-                        ui.selectable_value(
-                            &mut modals.profile_tab,
-                            2,
-                            format!("Images ({})", prof.images.len()),
-                        );
-                    });
-                    ui.separator();
+                        // ─── RIGHT MAIN CONTENT AREA (Tabs: Overview / Info / Images) ───
+                        ui.vertical(|ui| {
+                            ui.set_width(main_w);
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut modals.profile_tab, 0, "Overview");
+                                ui.selectable_value(
+                                    &mut modals.profile_tab,
+                                    1,
+                                    format!("Info ({})", prof.infotags.len()),
+                                );
+                                ui.selectable_value(
+                                    &mut modals.profile_tab,
+                                    2,
+                                    format!("Images ({})", prof.images.len()),
+                                );
+                            });
+                            ui.separator();
 
-                    let body_h = ui.available_height().max(80.0);
-                    ScrollArea::vertical()
-                        .id_salt(("prof_body_scroll", prof.id, modals.profile_tab))
-                        .max_width(inner_size.x)
-                        .max_height(body_h)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| match modals.profile_tab {
+                            let body_h = (total_body_h - 36.0).max(80.0);
+                            ScrollArea::vertical()
+                                .id_salt(("prof_body_scroll", prof.id, modals.profile_tab))
+                                .max_width(main_w)
+                                .max_height(body_h)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| match modals.profile_tab {
                 0 => {
                     let parser = BBCodeParser::standard();
                     let nodes = parser.parse(&prof.description);
@@ -2110,38 +2374,106 @@ fn show_profile_viewer(
                     }
                 }
                 1 => {
-                    let mut rows: Vec<(String, String)> = prof
-                        .infotags
-                        .iter()
-                        .map(|(k, v)| {
-                            let label = k
-                                .parse::<u64>()
-                                .ok()
-                                .and_then(|id| mappings.and_then(|m| m.infotags.get(&id)))
-                                .map(|it| it.name.clone())
-                                .unwrap_or_else(|| format!("Tag #{k}"));
-                            let val = v
-                                .parse::<u64>()
-                                .ok()
-                                .and_then(|id| mappings.and_then(|m| m.listitems.get(&id)))
-                                .map(|li| li.value.clone())
-                                .unwrap_or_else(|| v.clone());
-                            (label, val)
-                        })
-                        .collect();
-                    rows.sort_by(|a, b| a.0.cmp(&b.0));
-                    egui::Grid::new("prof_info_grid").striped(true).num_columns(2).show(ui, |ui| {
-                        for (k, v) in rows {
-                            ui.label(RichText::new(k).strong());
-                            ui.label(v);
-                            ui.end_row();
+                    // Categorized multi-column Info layout (matching Horizon's infotags.vue)
+                    let mut grouped: std::collections::BTreeMap<u64, (String, Vec<(String, String)>)> =
+                        std::collections::BTreeMap::new();
+                    for (k, v) in &prof.infotags {
+                        let tag_id = k.parse::<u64>().ok();
+                        let meta = tag_id.and_then(|id| mappings.and_then(|m| m.infotags.get(&id)));
+                        let group_id = meta.map(|it| it.group_id).unwrap_or(u64::MAX);
+                        let group_name = mappings
+                            .and_then(|m| m.infotag_groups.get(&group_id))
+                            .cloned()
+                            .unwrap_or_else(|| "Other Details".to_string());
+                        let label = meta
+                            .map(|it| it.name.clone())
+                            .unwrap_or_else(|| format!("Tag #{k}"));
+                        let val = resolve_infotag_value(v, mappings);
+                        if val.trim().is_empty() {
+                            continue;
                         }
-                    });
+                        grouped
+                            .entry(group_id)
+                            .or_insert_with(|| (group_name, Vec::new()))
+                            .1
+                            .push((label, val));
+                    }
+
+                    if grouped.is_empty() {
+                        ui.label(
+                            RichText::new("No profile info fields set.")
+                                .italics()
+                                .color(palette.text_muted),
+                        );
+                    } else {
+                        let mut groups: Vec<(String, Vec<(String, String)>)> = grouped
+                            .into_values()
+                            .map(|(gname, mut items)| {
+                                items.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+                                (gname, items)
+                            })
+                            .collect();
+                        let cols_count = if main_w >= 860.0 {
+                            groups.len().clamp(1, 4)
+                        } else if main_w >= 540.0 {
+                            groups.len().clamp(1, 2)
+                        } else {
+                            1
+                        };
+
+                        // Distribute groups across discrete columns cleanly
+                        let mut col_buckets: Vec<Vec<(String, Vec<(String, String)>)>> =
+                            vec![Vec::new(); cols_count];
+                        for (idx, g) in groups.drain(..).enumerate() {
+                            col_buckets[idx % cols_count].push(g);
+                        }
+
+                        ui.columns(cols_count, |cols| {
+                            for (c_idx, bucket) in col_buckets.into_iter().enumerate() {
+                                let ui = &mut cols[c_idx];
+                                for (group_name, items) in bucket {
+                                    egui::Frame::new()
+                                        .fill(palette.panel_bg)
+                                        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                                        .corner_radius(6.0)
+                                        .inner_margin(egui::Margin::same(10))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.label(
+                                                RichText::new(&group_name)
+                                                    .family(bold_font_family())
+                                                    .size((general.font_size + 0.5).max(13.5))
+                                                    .color(palette.accent_hover),
+                                            );
+                                            ui.separator();
+                                            ui.add_space(2.0);
+                                            for (label, val) in items {
+                                                ui.label(
+                                                    RichText::new(&label)
+                                                        .small()
+                                                        .family(bold_font_family())
+                                                        .color(palette.text_muted),
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&val)
+                                                            .color(palette.text_primary),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                                ui.add_space(5.0);
+                                            }
+                                        });
+                                    ui.add_space(8.0);
+                                }
+                            }
+                        });
+                    }
                 }
                 2 => {
                     hovered_gallery = render_profile_gallery(
                         ui,
-                        inner_size.x,
+                        main_w,
                         &prof.images,
                         general,
                         palette,
@@ -2152,6 +2484,8 @@ fn show_profile_viewer(
                 }
                 _ => {}
             });
+                        });
+                    });
                 });
         });
 
@@ -2178,6 +2512,36 @@ fn show_profile_viewer(
         modals.gallery_lightbox_idx = None;
         modals.active = ActiveModal::None;
     }
+}
+
+fn resolve_infotag_value(raw: &str, mappings: Option<&MappingList>) -> String {
+    raw.parse::<u64>()
+        .ok()
+        .and_then(|id| mappings.and_then(|m| m.listitems.get(&id)))
+        .map(|li| li.value.clone())
+        .unwrap_or_else(|| raw.to_string())
+}
+
+fn format_unix_date(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|dt| dt.with_timezone(&Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| ts.to_string())
+}
+
+fn render_sidebar_quick_info(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &str,
+    palette: &ThemePalette,
+) {
+    ui.label(
+        RichText::new(label)
+            .small()
+            .family(bold_font_family())
+            .color(palette.text_muted),
+    );
+    ui.add(egui::Label::new(RichText::new(value).small().color(palette.text_primary)).wrap());
+    ui.add_space(4.0);
 }
 
 #[allow(clippy::too_many_arguments)]

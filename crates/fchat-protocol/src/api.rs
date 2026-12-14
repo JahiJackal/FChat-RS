@@ -61,8 +61,11 @@ pub struct CharacterProfile {
     pub views: u64,
     pub created_at: i64,
     pub updated_at: i64,
+    pub last_online_at: Option<i64>,
+    pub timezone: Option<i32>,
     pub is_self: bool,
     pub badges: Vec<String>,
+    pub character_list: Vec<String>,
     pub infotags: HashMap<String, String>,
     pub kinks: HashMap<String, String>,
     pub custom_kinks: Vec<CustomKink>,
@@ -525,6 +528,31 @@ impl ApiClient {
             })
             .unwrap_or_default();
 
+        let mut character_list: Vec<String> = val
+            .get("character_list")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|entry| {
+                        entry
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(decode_html)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        character_list.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+
+        let last_online_at = val
+            .get("last_online_at")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .filter(|&t| t > 0);
+        let timezone = val
+            .get("timezone")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .map(|z| z as i32);
+
         Ok(CharacterProfile {
             id: val
                 .get("id")
@@ -548,8 +576,11 @@ impl ApiClient {
             views: val.get("views").and_then(Value::as_u64).unwrap_or(0),
             created_at: val.get("created_at").and_then(Value::as_i64).unwrap_or(0),
             updated_at: val.get("updated_at").and_then(Value::as_i64).unwrap_or(0),
+            last_online_at,
+            timezone,
             is_self: val.get("is_self").and_then(Value::as_bool).unwrap_or(false),
             badges,
+            character_list,
             infotags,
             kinks,
             custom_kinks,
