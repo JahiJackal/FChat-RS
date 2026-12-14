@@ -22,8 +22,9 @@ use fchat_core::{
     UnreadState, CONSOLE_KEY,
 };
 use fchat_protocol::{
-    extract_safe_horizon_portrait_url, ApiClient, ChannelMode, ChannelRank, CharacterProfile,
-    ClientCommand, EIconIndexData, Gender, MappingList, Status, TypingStatus, DEFAULT_WS_URL,
+    extract_horizon_name_color, extract_safe_horizon_portrait_url, ApiClient, ChannelMode,
+    ChannelRank, CharacterProfile, ClientCommand, EIconIndexData, Gender, MappingList, Status,
+    TypingStatus, DEFAULT_WS_URL,
 };
 use fchat_storage::{
     default_data_dir, detect_horizon_data_dirs, import_horizon_backup, inspect_horizon_backup,
@@ -661,6 +662,8 @@ impl HorizonApp {
                     self.loading_profiles.remove(&low);
                     let portrait = extract_safe_horizon_portrait_url(&prof.description);
                     self.images.set_portrait_override(&prof.name, portrait);
+                    let custom_color = extract_horizon_name_color(&prof.description);
+                    self.images.set_name_color_override(&prof.name, custom_color);
                     if prof.id > 0 {
                         self.memos.insert(
                             low.clone(),
@@ -1307,6 +1310,8 @@ impl eframe::App for HorizonApp {
         // Poll async media, background API tasks, periodic eicon refresh, and all active character sessions
         self.images
             .set_show_horizon_portraits(self.general.show_horizon_portraits);
+        self.images
+            .set_show_horizon_name_colors(self.general.show_horizon_name_colors);
         self.images.poll(ctx);
         self.poll_background(ctx);
         // Poll active image uploads and insert completed links into target conversations
@@ -3203,7 +3208,12 @@ fn render_chat_view(
                                             let st = sess.get_character(partner).map(|c| c.status).unwrap_or(Status::Offline);
                                             ui.colored_label(palette.status_color(st), status_glyph(st));
                                             let name_resp = ui
-                                                .link(RichText::new(partner).heading().color(palette.gender_color(gender, general.colorblind_mode)));
+                                                .link(RichText::new(partner).heading().color(palette.character_name_color(
+                                                    gender,
+                                                    images.effective_name_color_override(partner),
+                                                    general.colorblind_mode,
+                                                    general.show_horizon_name_colors,
+                                                )));
                                             if name_resp.hovered() {
                                                 mark_hovered_character(ui.ctx(), partner);
                                             }
@@ -4924,6 +4934,13 @@ fn render_pm_card(
         Color32::WHITE
     } else if unread == UnreadState::Mention {
         Color32::BLACK
+    } else if let Some(cc) = images.effective_name_color_override(partner) {
+        palette.character_name_color(
+            Gender::None,
+            Some(cc),
+            general.colorblind_mode,
+            general.show_horizon_name_colors,
+        )
     } else if let Some(ch) = ch_opt {
         palette.gender_color(ch.effective_gender(), general.colorblind_mode)
     } else {
@@ -5166,7 +5183,12 @@ fn render_featured_friend_card(
     let name_color = if ch.is_ignored {
         palette.text_muted
     } else {
-        palette.gender_color(ch.effective_gender(), general.colorblind_mode)
+        palette.character_name_color(
+            ch.effective_gender(),
+            images.effective_name_color_override(&ch.name),
+            general.colorblind_mode,
+            general.show_horizon_name_colors,
+        )
     };
 
     let rank_icon = if ch.is_chat_op {
@@ -5292,12 +5314,17 @@ fn render_user_list_row(
     show_friend_dot: bool,
     general: &GeneralSettings,
     palette: &ThemePalette,
-    _images: &mut ImageCache,
+    images: &mut ImageCache,
 ) -> egui::Response {
     let name_color = if ch.is_ignored {
         palette.text_muted
     } else {
-        palette.gender_color(ch.effective_gender(), general.colorblind_mode)
+        palette.character_name_color(
+            ch.effective_gender(),
+            images.effective_name_color_override(&ch.name),
+            general.colorblind_mode,
+            general.show_horizon_name_colors,
+        )
     };
 
     let rank_icon = if ch.is_chat_op {
@@ -5407,7 +5434,12 @@ fn render_character_hover_card(
         .map(|(_, m)| m.trim())
         .filter(|m| !m.is_empty());
 
-    let name_color = palette.gender_color(gender, general.colorblind_mode);
+    let name_color = palette.character_name_color(
+        gender,
+        images.effective_name_color_override(display_name),
+        general.colorblind_mode,
+        general.show_horizon_name_colors,
+    );
     let status_col = palette.status_color(status);
     let screen = ctx.screen_rect();
     let card_width = 360.0_f32.min((screen.width() - 24.0).max(240.0));
@@ -5633,10 +5665,18 @@ fn render_chat_message_group(
             .map(|c| c.is_friend || c.is_character_friend || c.is_bookmarked)
             .unwrap_or(false);
 
-    let sender_color = sess
-        .get_character(&first.sender)
-        .map(|c| palette.gender_color(c.effective_gender(), general.colorblind_mode))
-        .unwrap_or(palette.text_primary);
+    let sender_color = if let Some(cc) = images.effective_name_color_override(&first.sender) {
+        palette.character_name_color(
+            Gender::None,
+            Some(cc),
+            general.colorblind_mode,
+            general.show_horizon_name_colors,
+        )
+    } else {
+        sess.get_character(&first.sender)
+            .map(|c| palette.gender_color(c.effective_gender(), general.colorblind_mode))
+            .unwrap_or(palette.text_primary)
+    };
 
     egui::Frame::new()
         .fill(bg)

@@ -189,6 +189,64 @@ pub enum CharacterColor {
     Gray,
 }
 
+impl CharacterColor {
+    /// Parse a Horizon custom name color tag value (case-insensitive).
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "red" => Some(Self::Red),
+            "orange" => Some(Self::Orange),
+            "yellow" => Some(Self::Yellow),
+            "green" => Some(Self::Green),
+            "cyan" => Some(Self::Cyan),
+            "purple" => Some(Self::Purple),
+            "blue" => Some(Self::Blue),
+            "pink" => Some(Self::Pink),
+            "black" => Some(Self::Black),
+            "brown" => Some(Self::Brown),
+            "white" => Some(Self::White),
+            "gray" => Some(Self::Gray),
+            _ => None,
+        }
+    }
+
+    /// Theme-aware RGB color matching Horizon's `.{color}NameText` palette.
+    pub fn rgb(self, dark: bool) -> Option<(u8, u8, u8)> {
+        if dark {
+            match self {
+                Self::None => None,
+                Self::Red => Some((0xff, 0x55, 0x55)),
+                Self::Orange => Some((0xff, 0x99, 0x44)),
+                Self::Yellow => Some((0xff, 0xd8, 0x4d)),
+                Self::Green => Some((0x50, 0xfa, 0x7b)),
+                Self::Cyan => Some((0x56, 0xe0, 0xf5)),
+                Self::Purple => Some((0xbd, 0x93, 0xf9)),
+                Self::Blue => Some((0x66, 0xa3, 0xff)),
+                Self::Pink => Some((0xff, 0x79, 0xc6)),
+                Self::Black => Some((0x7c, 0x84, 0x94)),
+                Self::Brown => Some((0xc6, 0x8b, 0x59)),
+                Self::White => Some((0xf8, 0xf8, 0xf2)),
+                Self::Gray => Some((0xa6, 0xad, 0xc8)),
+            }
+        } else {
+            match self {
+                Self::None => None,
+                Self::Red => Some((0xcc, 0x24, 0x1d)),
+                Self::Orange => Some((0xc7, 0x5b, 0x00)),
+                Self::Yellow => Some((0x9e, 0x74, 0x00)),
+                Self::Green => Some((0x1b, 0x87, 0x3f)),
+                Self::Cyan => Some((0x00, 0x7a, 0x8c)),
+                Self::Purple => Some((0x7c, 0x3a, 0xed)),
+                Self::Blue => Some((0x1d, 0x4e, 0xd8)),
+                Self::Pink => Some((0xc8, 0x23, 0x7b)),
+                Self::Black => Some((0x1f, 0x24, 0x30)),
+                Self::Brown => Some((0x85, 0x4d, 0x0e)),
+                Self::White => Some((0x57, 0x60, 0x6a)),
+                Self::Gray => Some((0x5c, 0x64, 0x70)),
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CharacterOverrides {
     pub avatar_url: Option<String>,

@@ -1091,7 +1091,12 @@ fn show_character_search(
                                 let is_friend =
                                     ch.map(|c| c.is_friend || c.is_character_friend).unwrap_or(false);
                                 let is_bm = ch.map(|c| c.is_bookmarked).unwrap_or(false);
-                                let name_col = palette.gender_color(gender, general.colorblind_mode);
+                                let name_col = palette.character_name_color(
+                                    gender,
+                                    images.effective_name_color_override(name),
+                                    general.colorblind_mode,
+                                    general.show_horizon_name_colors,
+                                );
                                 let card_id = ui.make_persistent_id(("search_looking_card", name));
                                 let was_hov = ui
                                     .ctx()
@@ -1319,7 +1324,12 @@ fn show_character_search(
                                         c.is_friend || c.is_character_friend || c.is_bookmarked
                                     })
                                     .unwrap_or(false);
-                                let name_col = palette.gender_color(gender, general.colorblind_mode);
+                                let name_col = palette.character_name_color(
+                                    gender,
+                                    images.effective_name_color_override(name),
+                                    general.colorblind_mode,
+                                    general.show_horizon_name_colors,
+                                );
                                 let row_id = ui.make_persistent_id(("search_compact_row", name));
                                 let was_hov = ui
                                     .ctx()
@@ -1854,7 +1864,16 @@ fn show_profile_viewer(
                                         let char_status = online_char
                                             .map(|c| c.status)
                                             .unwrap_or(Status::Offline);
-                                        let name_col = if char_gender != Gender::None {
+                                        let name_col = if let Some(cc) =
+                                            images.effective_name_color_override(&prof.name)
+                                        {
+                                            palette.character_name_color(
+                                                char_gender,
+                                                Some(cc),
+                                                general.colorblind_mode,
+                                                general.show_horizon_name_colors,
+                                            )
+                                        } else if char_gender != Gender::None {
                                             palette.gender_color(char_gender, general.colorblind_mode)
                                         } else {
                                             palette.text_primary
@@ -2161,16 +2180,27 @@ fn show_profile_viewer(
                                             );
                                             ui.add_space(4.0);
                                             for alt in &prof.character_list {
-                                                let alt_col = session
-                                                    .as_deref()
-                                                    .and_then(|s| s.get_character(alt))
-                                                    .map(|c| {
-                                                        palette.gender_color(
-                                                            c.effective_gender(),
-                                                            general.colorblind_mode,
-                                                        )
-                                                    })
-                                                    .unwrap_or(palette.text_primary);
+                                                let alt_col = if let Some(cc) =
+                                                    images.effective_name_color_override(alt)
+                                                {
+                                                    palette.character_name_color(
+                                                        Gender::None,
+                                                        Some(cc),
+                                                        general.colorblind_mode,
+                                                        general.show_horizon_name_colors,
+                                                    )
+                                                } else {
+                                                    session
+                                                        .as_deref()
+                                                        .and_then(|s| s.get_character(alt))
+                                                        .map(|c| {
+                                                            palette.gender_color(
+                                                                c.effective_gender(),
+                                                                general.colorblind_mode,
+                                                            )
+                                                        })
+                                                        .unwrap_or(palette.text_primary)
+                                                };
                                                 let row_resp = ui
                                                     .horizontal(|ui| {
                                                         if let Some((tex, sz)) = images
@@ -3782,6 +3812,10 @@ fn show_settings(
                         &mut general.show_horizon_portraits,
                         "Show Horizon / Rising custom portraits (images & videos)",
                     );
+                    ui.checkbox(
+                        &mut general.show_horizon_name_colors,
+                        "Show Horizon custom name colors ([color=...]Horizon Color[/color])",
+                    );
                     ui.checkbox(&mut general.animated_eicons, "Animate [eicon] GIFs");
                     ui.checkbox(&mut general.show_gender_markers, "Show gender symbols next to names");
                 }
@@ -4700,7 +4734,12 @@ fn show_user_menu(
                             ui.label(
                                 RichText::new(&target)
                                     .strong()
-                                    .color(palette.gender_color(gender, general.colorblind_mode)),
+                                    .color(palette.character_name_color(
+                                        gender,
+                                        images.effective_name_color_override(&target),
+                                        general.colorblind_mode,
+                                        general.show_horizon_name_colors,
+                                    )),
                             );
                             ui.label(
                                 RichText::new(format!(
@@ -5756,14 +5795,25 @@ fn show_recent_conversations(
                             for name in filtered {
                                 let ch_opt = sess.get_character(name);
                                 let st = ch_opt.map(|c| c.status).unwrap_or(Status::Offline);
-                                let name_col = ch_opt
-                                    .map(|c| {
-                                        palette.gender_color(
-                                            c.effective_gender(),
-                                            general.colorblind_mode,
-                                        )
-                                    })
-                                    .unwrap_or(palette.text_primary);
+                                let name_col = if let Some(cc) =
+                                    images.effective_name_color_override(name)
+                                {
+                                    palette.character_name_color(
+                                        Gender::None,
+                                        Some(cc),
+                                        general.colorblind_mode,
+                                        general.show_horizon_name_colors,
+                                    )
+                                } else {
+                                    ch_opt
+                                        .map(|c| {
+                                            palette.gender_color(
+                                                c.effective_gender(),
+                                                general.colorblind_mode,
+                                            )
+                                        })
+                                        .unwrap_or(palette.text_primary)
+                                };
                                 let already_open = sess
                                     .private_convs
                                     .iter()

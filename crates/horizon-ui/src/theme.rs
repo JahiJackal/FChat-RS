@@ -1,5 +1,5 @@
 use egui::{Color32, Stroke, Visuals};
-use fchat_protocol::{Gender, Status};
+use fchat_protocol::{CharacterColor, Gender, Status};
 use fchat_storage::{ColorblindMode, ThemeKind};
 
 #[derive(Debug, Clone, Copy)]
@@ -201,6 +201,25 @@ impl ThemePalette {
             egui::FontId::proportional(sz * 1.25),
         );
         ctx.set_style(style);
+    }
+
+    /// Resolve a character's display name color, honoring a Horizon custom color override when enabled,
+    /// and otherwise falling back to the gender color.
+    pub fn character_name_color(
+        &self,
+        gender: Gender,
+        custom_color: Option<CharacterColor>,
+        cb: ColorblindMode,
+        show_custom_colors: bool,
+    ) -> Color32 {
+        if show_custom_colors {
+            if let Some(cc) = custom_color {
+                if let Some((r, g, b)) = cc.rgb(self.dark) {
+                    return Color32::from_rgb(r, g, b);
+                }
+            }
+        }
+        self.gender_color(gender, cb)
     }
 
     pub fn gender_color(&self, gender: Gender, cb: ColorblindMode) -> Color32 {

@@ -1,4 +1,5 @@
 use egui::{ColorImage, TextureHandle, TextureOptions};
+use fchat_protocol::CharacterColor;
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, ImageReader};
 use serde_json::Value;
@@ -180,7 +181,9 @@ pub struct ImageCache {
     in_flight: HashSet<String>,
     failed_until: HashMap<String, Instant>,
     portrait_overrides: HashMap<String, String>,
+    name_color_overrides: HashMap<String, CharacterColor>,
     show_horizon_portraits: bool,
+    show_horizon_name_colors: bool,
     current_frame: u64,
 }
 
@@ -193,6 +196,12 @@ impl ImageCache {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let color_overrides_path = cache_dir.join("name_color_overrides.json");
+        let name_color_overrides: HashMap<String, CharacterColor> =
+            std::fs::read_to_string(&color_overrides_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
 
         // Prune oldest cached avatar/eicon files on startup in the background
         let avatars_dir = cache_dir.join("avatars");
@@ -212,13 +221,19 @@ impl ImageCache {
             in_flight: HashSet::new(),
             failed_until: HashMap::new(),
             portrait_overrides,
+            name_color_overrides,
             show_horizon_portraits: true,
+            show_horizon_name_colors: true,
             current_frame: 1,
         }
     }
 
     pub fn set_show_horizon_portraits(&mut self, enabled: bool) {
         self.show_horizon_portraits = enabled;
+    }
+
+    pub fn set_show_horizon_name_colors(&mut self, enabled: bool) {
+        self.show_horizon_name_colors = enabled;
     }
 
     /// Update (or clear) a character's Horizon/Rising custom portrait URL and persist to disk.
@@ -236,6 +251,34 @@ impl ImageCache {
                 });
             }
         }
+    }
+
+    /// Update (or clear) a character's Horizon custom name color and persist to disk.
+    pub fn set_name_color_override(&mut self, character_name: &str, color: Option<CharacterColor>) {
+        let key = character_name.to_lowercase();
+        let changed = match color.filter(|&c| c != CharacterColor::None) {
+            Some(c) => self.name_color_overrides.insert(key, c) != Some(c),
+            None => self.name_color_overrides.remove(&key).is_some(),
+        };
+        if changed {
+            let path = self.cache_dir.join("name_color_overrides.json");
+            if let Ok(json) = serde_json::to_string(&self.name_color_overrides) {
+                self.rt.spawn_blocking(move || {
+                    write_atomic_bytes(&path, json.as_bytes());
+                });
+            }
+        }
+    }
+
+    /// Look up a cached Horizon custom name color for a character (returns `None` if disabled).
+    pub fn effective_name_color_override(&self, character_name: &str) -> Option<CharacterColor> {
+        if !self.show_horizon_name_colors {
+            return None;
+        }
+        self.name_color_overrides
+            .get(&character_name.to_lowercase())
+            .copied()
+            .filter(|&c| c != CharacterColor::None)
     }
 
     /// Get or load a character's avatar, automatically honoring their Horizon/Rising custom portrait

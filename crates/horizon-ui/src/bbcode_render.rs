@@ -741,9 +741,15 @@ fn render_nodes(
             }
             BBCodeNode::User(name) => {
                 let ch = rctx.characters.get(&name.to_lowercase());
-                let color = match ch {
-                    Some(c) => rctx.palette.gender_color(c.effective_gender(), rctx.colorblind),
-                    None => rctx.palette.text_primary,
+                let custom_col = rctx.images.effective_name_color_override(name);
+                let color = if let Some(cc) = custom_col {
+                    rctx.palette
+                        .character_name_color(fchat_protocol::Gender::None, Some(cc), rctx.colorblind, true)
+                } else {
+                    match ch {
+                        Some(c) => rctx.palette.gender_color(c.effective_gender(), rctx.colorblind),
+                        None => rctx.palette.text_primary,
+                    }
                 };
                 let display = if rctx.show_gender_markers {
                     if let Some(c) = ch {

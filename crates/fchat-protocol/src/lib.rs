@@ -212,6 +212,36 @@ pub fn extract_safe_horizon_portrait_url(description: &str) -> Option<String> {
     }
 }
 
+/// Extract a Horizon custom character name color from a profile description:
+/// `[color=<name>]Horizon Color[/color]` (case-insensitive, matching Horizon's `ProfileCache.extractCharacterNameColor`).
+pub fn extract_horizon_name_color(description: &str) -> Option<CharacterColor> {
+    let lower = description.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(rel_open) = lower[search_from..].find("[color=") {
+        let open_idx = search_from + rel_open;
+        let val_start = open_idx + "[color=".len();
+        let Some(rel_bracket) = lower[val_start..].find(']') else {
+            break;
+        };
+        let bracket_idx = val_start + rel_bracket;
+        let color_raw = &lower[val_start..bracket_idx];
+        let body_start = bracket_idx + 1;
+        let Some(rel_close) = lower[body_start..].find("[/color]") else {
+            break;
+        };
+        let close_idx = body_start + rel_close;
+        let body = &lower[body_start..close_idx];
+        let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact == "horizoncolor" {
+            if let Some(color) = CharacterColor::from_str_opt(color_raw) {
+                return Some(color);
+            }
+        }
+        search_from = close_idx + "[/color]".len();
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +296,25 @@ mod tests {
 
         let desc_imgur = "[url=https://i.imgur.com/abc.png]Rising Portrait[/url]";
         assert_eq!(extract_safe_horizon_portrait_url(desc_imgur), None);
+    }
+
+    #[test]
+    fn test_horizon_name_color_extraction() {
+        assert_eq!(
+            extract_horizon_name_color("Welcome! [color=purple]Horizon Color[/color]"),
+            Some(CharacterColor::Purple)
+        );
+        assert_eq!(
+            extract_horizon_name_color("[color=CYAN]  horizon   color [/color]"),
+            Some(CharacterColor::Cyan)
+        );
+        assert_eq!(
+            extract_horizon_name_color("[color=magenta]Horizon Color[/color]"),
+            None
+        );
+        assert_eq!(
+            extract_horizon_name_color("[color=red]Not a horizon color[/color]"),
+            None
+        );
     }
 }
