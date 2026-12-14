@@ -34,6 +34,7 @@ pub enum IconKind {
     Ban,
     Eye,
     HelpCircle,
+    ImageUpload,
 }
 
 /// Paint a crisp, minimalist Lucide-style 24x24 vector icon centered exactly on `center`.
@@ -405,6 +406,15 @@ pub fn paint_icon(painter: &Painter, center: Pos2, size: f32, kind: IconKind, co
             ];
             painter.add(egui::Shape::line(q, stroke));
             painter.circle_filled(pt(12.0, 16.8), 1.15 * s, color);
+        }
+        IconKind::ImageUpload => {
+            let rect = Rect::from_min_max(pt(3.5, 4.5), pt(20.5, 19.5));
+            painter.rect_stroke(rect, 2.5 * s, stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(pt(8.5, 9.5), 1.5 * s, color);
+            painter.add(egui::Shape::line(
+                vec![pt(4.5, 17.5), pt(9.5, 13.0), pt(13.0, 16.0), pt(16.5, 12.0), pt(19.5, 16.5)],
+                stroke,
+            ));
         }
     }
 }

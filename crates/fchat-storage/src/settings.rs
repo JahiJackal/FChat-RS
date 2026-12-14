@@ -1,7 +1,7 @@
 use crate::safe_path_component;
 use fchat_protocol::ChannelMode;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -100,6 +100,82 @@ pub enum TriState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ShareXUploaderConfig {
+    #[serde(rename = "Name", alias = "name")]
+    pub name: String,
+    #[serde(rename = "RequestMethod", alias = "request_method")]
+    pub request_method: String,
+    #[serde(rename = "RequestURL", alias = "request_url")]
+    pub request_url: String,
+    #[serde(rename = "Headers", alias = "headers")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(rename = "Arguments", alias = "arguments")]
+    pub arguments: BTreeMap<String, serde_json::Value>,
+    #[serde(rename = "FileFormName", alias = "file_form_name")]
+    pub file_form_name: String,
+    #[serde(rename = "URL", alias = "url")]
+    pub url_pattern: String,
+}
+
+impl Default for ShareXUploaderConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            request_method: "POST".into(),
+            request_url: String::new(),
+            headers: BTreeMap::new(),
+            arguments: BTreeMap::new(),
+            file_form_name: "fileToUpload".into(),
+            url_pattern: String::new(),
+        }
+    }
+}
+
+impl ShareXUploaderConfig {
+    pub fn display_name(&self) -> String {
+        if !self.name.trim().is_empty() {
+            self.name.trim().to_string()
+        } else if !self.request_url.trim().is_empty() {
+            self.request_url.trim().to_string()
+        } else {
+            "Unnamed Uploader".to_string()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageUploaderSettings {
+    pub enabled: bool,
+    /// Active provider key: `"catbox"`, `"imgchest"`, or `"sharex:<Name>"`.
+    pub active_provider: String,
+    pub catbox_userhash: String,
+    pub imgchest_api_key: String,
+    pub sharex_uploaders: Vec<ShareXUploaderConfig>,
+    pub optimize_images: bool,
+    pub max_dimension: u32,
+    pub jpeg_quality: u8,
+    pub wrap_in_url_tag: bool,
+}
+
+impl Default for ImageUploaderSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            active_provider: "catbox".into(),
+            catbox_userhash: String::new(),
+            imgchest_api_key: String::new(),
+            sharex_uploaders: Vec::new(),
+            optimize_images: true,
+            max_dimension: 2000,
+            jpeg_quality: 92,
+            wrap_in_url_tag: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GeneralSettings {
     pub account: String,
     pub host: String,
@@ -137,6 +213,7 @@ pub struct GeneralSettings {
     pub custom_log_dir: Option<PathBuf>,
     pub gallery_mode: GalleryMode,
     pub gallery_thumb_size: f32,
+    pub image_uploader: ImageUploaderSettings,
 }
 
 impl Default for GeneralSettings {
@@ -178,6 +255,7 @@ impl Default for GeneralSettings {
             custom_log_dir: None,
             gallery_mode: GalleryMode::HoverGrid,
             gallery_thumb_size: 160.0,
+            image_uploader: ImageUploaderSettings::default(),
         }
     }
 }

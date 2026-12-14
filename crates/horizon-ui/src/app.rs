@@ -11,7 +11,9 @@ use crate::icons::{
 use crate::media::{add_avatar_image, ImageCache};
 use crate::modals::{render_modals, ActiveModal, ModalAction, ModalStates};
 use crate::theme::{gender_marker, status_glyph, ThemePalette};
+use crate::uploader::{self, ImageUploadManager, UploadPhase};
 use chrono::Local;
+use std::sync::atomic::Ordering;
 use egui::{Color32, RichText, ScrollArea, Sense, Stroke, Vec2};
 use fchat_bbcode::{truncate_bbcode_safe, BBCodeColor, BBCodeParser};
 use fchat_core::{
@@ -86,6 +88,11 @@ enum BgResult {
     PickedBackupFile(PathBuf),
     PickedLogDir(PathBuf),
     PickedFontFile(PathBuf),
+    PickedSxcuFile(PathBuf),
+    PickedImageToUpload {
+        conv_key: String,
+        path: PathBuf,
+    },
     BackupInspected(Result<BackupInspection, String>),
     BackupImported {
         result: Result<BackupImportReport, String>,
@@ -169,6 +176,7 @@ pub struct HorizonApp {
     general: GeneralSettings,
     ad_coordinator: GlobalAdCoordinator,
     images: ImageCache,
+    uploader: ImageUploadManager,
 
     tabs: Vec<AppTab>,
     active_tab_idx: usize,
@@ -270,6 +278,7 @@ impl HorizonApp {
             general,
             ad_coordinator: GlobalAdCoordinator::new(),
             images,
+            uploader: ImageUploadManager::new(),
             tabs: vec![initial_tab],
             active_tab_idx: 0,
             next_tab_id: 2,
@@ -731,6 +740,46 @@ impl HorizonApp {
                 BgResult::PickedFontFile(path) => {
                     self.general.custom_font_path = Some(path);
                 }
+                BgResult::PickedSxcuFile(path) => {
+                    match std::fs::read_to_string(&path) {
+                        Ok(raw) => match uploader::parse_sxcu(&raw) {
+                            Ok(cfg) => {
+                                let name = cfg.display_name();
+                                let up = &mut self.general.image_uploader;
+                                up.sharex_uploaders
+                                    .retain(|u| !u.display_name().eq_ignore_ascii_case(&name));
+                                up.sharex_uploaders.push(cfg);
+                                up.active_provider = format!("sharex:{name}");
+                                self.modals.sxcu_status =
+                                    Some((format!("Imported ShareX uploader '{name}'."), false));
+                            }
+                            Err(err) => {
+                                self.modals.sxcu_status = Some((err, true));
+                            }
+                        },
+                        Err(e) => {
+                            self.modals.sxcu_status =
+                                Some((format!("Could not read file: {e}"), true));
+                        }
+                    }
+                }
+                BgResult::PickedImageToUpload { conv_key, path } => {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        let fname = path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("image.png")
+                            .to_string();
+                        self.uploader.start_upload(
+                            self.rt.handle(),
+                            ctx.clone(),
+                            conv_key,
+                            fname,
+                            bytes,
+                            self.general.image_uploader.clone(),
+                        );
+                    }
+                }
                 BgResult::BackupInspected(res) => match res {
                     Ok(insp) => {
                         let opts = BackupImportOptions::all_from_inspection(&insp);
@@ -882,6 +931,49 @@ impl HorizonApp {
                             .await
                         {
                             let _ = tx.send(BgResult::PickedFontFile(file.path().to_path_buf()));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+                ModalAction::PickSxcuFile => {
+                    let tx = self.bg_tx.clone();
+                    let ctx = ctx.clone();
+                    self.rt.spawn(async move {
+                        if let Some(file) = rfd::AsyncFileDialog::new()
+                            .set_title("Import ShareX Custom Uploader (.sxcu)")
+                            .add_filter("ShareX Custom Uploader", &["sxcu", "json"])
+                            .pick_file()
+                            .await
+                        {
+                            let _ = tx.send(BgResult::PickedSxcuFile(file.path().to_path_buf()));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+                ModalAction::TestImageUploader(provider_override) => {
+                    self.modals.uploader_test_busy = true;
+                    self.modals.uploader_test_result = None;
+                    self.uploader.start_test_upload(
+                        self.rt.handle(),
+                        ctx.clone(),
+                        self.general.image_uploader.clone(),
+                        provider_override,
+                    );
+                }
+                ModalAction::PickImageToUpload(conv_key) => {
+                    let tx = self.bg_tx.clone();
+                    let ctx = ctx.clone();
+                    self.rt.spawn(async move {
+                        if let Some(file) = rfd::AsyncFileDialog::new()
+                            .set_title("Upload Image to Conversation")
+                            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+                            .pick_file()
+                            .await
+                        {
+                            let _ = tx.send(BgResult::PickedImageToUpload {
+                                conv_key,
+                                path: file.path().to_path_buf(),
+                            });
                             ctx.request_repaint();
                         }
                     });
@@ -1188,6 +1280,46 @@ impl eframe::App for HorizonApp {
             .set_show_horizon_portraits(self.general.show_horizon_portraits);
         self.images.poll(ctx);
         self.poll_background(ctx);
+        // Poll active image uploads and insert completed links into target conversations
+        let completed_uploads = self.uploader.poll();
+        self.modals.uploader_test_busy = self.uploader.has_active_test();
+        if let Some(res) = self.uploader.last_test_result.take() {
+            self.modals.uploader_test_result = Some(res);
+        }
+        for done in completed_uploads {
+            let snippet = if done.wrap_in_url_tag {
+                format!("[url={}]{}[/url]", done.url, done.url)
+            } else {
+                done.url
+            };
+            let mut inserted = false;
+            if let Some(TabMode::Connected(sess)) =
+                self.tabs.get_mut(self.active_tab_idx).map(|t| &mut t.mode)
+            {
+                if let Some(conv) = sess.conversation_mut(&done.target_conv_key) {
+                    let buf = conv.entered_text_mut();
+                    if !buf.is_empty() && !buf.ends_with(char::is_whitespace) {
+                        buf.push(' ');
+                    }
+                    buf.push_str(&snippet);
+                    inserted = true;
+                }
+            }
+            if !inserted {
+                for tab in &mut self.tabs {
+                    if let TabMode::Connected(sess) = &mut tab.mode {
+                        if let Some(conv) = sess.conversation_mut(&done.target_conv_key) {
+                            let buf = conv.entered_text_mut();
+                            if !buf.is_empty() && !buf.ends_with(char::is_whitespace) {
+                                buf.push(' ');
+                            }
+                            buf.push_str(&snippet);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         // Auto-fetch active DM partner's profile once per session so their Horizon Portrait & memo appear automatically
         if let Some(TabMode::Connected(sess)) = self.tabs.get(self.active_tab_idx).map(|t| &t.mode)
         {
@@ -1673,6 +1805,8 @@ impl eframe::App for HorizonApp {
                     &self.general,
                     &palette,
                     &mut self.images,
+                    &mut self.uploader,
+                    self.rt.handle(),
                     &mut self.modals,
                     &self.profiles,
                     &self.memos,
@@ -1772,6 +1906,8 @@ fn render_chat_view(
     general: &GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
+    uploader: &mut ImageUploadManager,
+    rt_handle: &tokio::runtime::Handle,
     modals: &mut ModalStates,
     profiles: &HashMap<String, CharacterProfile>,
     memos: &HashMap<String, (u64, String)>,
@@ -3992,6 +4128,25 @@ fn render_chat_view(
                     {
                         modals.active = ActiveModal::CommandHelp;
                     }
+                    if general.image_uploader.enabled && conv_kind != ConversationKind::Console {
+                        if toolbar_icon_button(
+                            ui,
+                            IconKind::ImageUpload,
+                            &format!(
+                                "Upload Image via {} (or Drag & Drop / Ctrl+V)",
+                                ImageUploadManager::active_provider_label(&general.image_uploader)
+                            ),
+                            false,
+                            rest,
+                            hov_bg,
+                            palette.accent,
+                            hov_fg,
+                        )
+                        .clicked()
+                        {
+                            actions.push(ModalAction::PickImageToUpload(conv_key.clone()));
+                        }
+                    }
                 }
 
                 // Right-aligned controls on the exact same bar: Send, Chat/Ad toggle, Byte counter
@@ -4104,14 +4259,210 @@ fn render_chat_view(
                     });
             }
 
+            // 4b. Active image upload progress bars for this conversation
+            let mut dismiss_upload_id: Option<u64> = None;
+            let active_for_conv: Vec<usize> = uploader
+                .uploads
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| !u.is_test && u.target_conv_key == conv_key)
+                .map(|(i, _)| i)
+                .collect();
+            for idx in active_for_conv {
+                let u = &uploader.uploads[idx];
+                let is_err = matches!(u.phase, UploadPhase::Error(_));
+                ui.add_space(4.0);
+                egui::Frame::new()
+                    .fill(if is_err { palette.warn_bg } else { palette.panel_bg })
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if is_err { palette.danger } else { palette.accent },
+                    ))
+                    .corner_radius(5.0)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("⬆ {}", u.filename))
+                                    .small()
+                                    .strong()
+                                    .color(palette.text_primary),
+                            );
+                            ui.label(
+                                RichText::new(format!("({})", u.provider_label))
+                                    .small()
+                                    .color(palette.text_muted),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if is_err {
+                                    if ui.small_button("×").clicked() {
+                                        dismiss_upload_id = Some(u.id);
+                                    }
+                                }
+                                let status_str = match &u.phase {
+                                    UploadPhase::Optimizing => "Optimizing image...".into(),
+                                    UploadPhase::Uploading => {
+                                        let sent_kb = u.bytes_sent.load(Ordering::Relaxed) / 1024;
+                                        let tot_kb =
+                                            (u.total_bytes.load(Ordering::Relaxed) / 1024).max(1);
+                                        let pct = (u.progress_fraction() * 100.0).round() as u32;
+                                        format!("Uploading {sent_kb} / {tot_kb} KB ({pct}%)")
+                                    }
+                                    UploadPhase::WaitingResponse => {
+                                        "Waiting for host response...".into()
+                                    }
+                                    UploadPhase::Error(e) => format!("Failed: {e}"),
+                                };
+                                ui.label(
+                                    RichText::new(status_str)
+                                        .small()
+                                        .color(if is_err {
+                                            palette.danger
+                                        } else {
+                                            palette.accent_hover
+                                        }),
+                                );
+                            });
+                        });
+                        if !is_err {
+                            ui.add_space(3.0);
+                            ui.add(
+                                egui::ProgressBar::new(u.progress_fraction())
+                                    .desired_height(6.0)
+                                    .animate(true)
+                                    .fill(palette.accent),
+                            );
+                        }
+                    });
+            }
+            if let Some(id) = dismiss_upload_id {
+                uploader.dismiss(id);
+            }
+
             // 5. Full-width, full-bleed Chat Input filling everything below the toolbar
             ui.add_space(4.0);
-            if intercept_bbcode_url_paste(
+            let pasted_url = intercept_bbcode_url_paste(
                 ui.ctx(),
                 text_edit_id,
                 sess.active_conversation_mut().entered_text_mut(),
-            ) {
+            );
+            if pasted_url {
                 input_changed = true;
+            } else if general.image_uploader.enabled
+                && conv_kind != ConversationKind::Console
+                && modals.active == ActiveModal::None
+                && ctx.memory(|m| m.has_focus(text_edit_id))
+            {
+                // Detect Ctrl+V (without Shift) when no text was pasted — check OS clipboard for an image
+                let (ctrl_v, has_text_paste) = ctx.input(|i| {
+                    let cv = (i.modifiers.ctrl || i.modifiers.mac_cmd)
+                        && !i.modifiers.shift
+                        && i.key_pressed(egui::Key::V);
+                    let txt = i.events.iter().any(|ev| match ev {
+                        egui::Event::Paste(s) => !s.is_empty(),
+                        _ => false,
+                    });
+                    (cv, txt)
+                });
+                if ctrl_v && !has_text_paste {
+                    if let Some((fname, img_bytes)) = uploader::read_clipboard_image() {
+                        uploader.start_upload(
+                            rt_handle,
+                            ctx.clone(),
+                            conv_key.clone(),
+                            fname,
+                            img_bytes,
+                            general.image_uploader.clone(),
+                        );
+                    }
+                }
+            }
+
+            // Drag & Drop image upload (hover overlay + dropped files)
+            if general.image_uploader.enabled
+                && conv_kind != ConversationKind::Console
+                && modals.active == ActiveModal::None
+            {
+                let hovered_files = ctx.input(|i| i.raw.hovered_files.clone());
+                if !hovered_files.is_empty() {
+                    let screen = ctx.screen_rect();
+                    egui::Area::new(egui::Id::new("img_drop_overlay"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(screen.min)
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                screen,
+                                0.0,
+                                Color32::from_rgba_unmultiplied(12, 16, 26, 170),
+                            );
+                            let box_rect = egui::Rect::from_center_size(
+                                screen.center(),
+                                Vec2::new(380.0, 140.0),
+                            );
+                            painter.rect_filled(box_rect, 12.0, palette.panel_bg);
+                            painter.rect_stroke(
+                                box_rect,
+                                12.0,
+                                Stroke::new(2.0_f32, palette.accent),
+                                egui::StrokeKind::Inside,
+                            );
+                            let provider =
+                                ImageUploadManager::active_provider_label(&general.image_uploader);
+                            painter.text(
+                                box_rect.center() - Vec2::new(0.0, 14.0),
+                                egui::Align2::CENTER_CENTER,
+                                "Drop image to upload",
+                                egui::FontId::proportional(20.0),
+                                palette.text_primary,
+                            );
+                            painter.text(
+                                box_rect.center() + Vec2::new(0.0, 16.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("Uploading via {provider} → inserts link into chat"),
+                                egui::FontId::proportional(13.0),
+                                palette.accent_hover,
+                            );
+                        });
+                }
+
+                let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
+                for file in dropped_files {
+                    if let Some(bytes) = file.bytes {
+                        let fname = if file.name.is_empty() {
+                            "dropped.png".to_string()
+                        } else {
+                            file.name.clone()
+                        };
+                        uploader.start_upload(
+                            rt_handle,
+                            ctx.clone(),
+                            conv_key.clone(),
+                            fname,
+                            bytes.to_vec(),
+                            general.image_uploader.clone(),
+                        );
+                    } else if let Some(path) = file.path {
+                        if uploader::is_supported_image_path(&path) {
+                            if let Ok(bytes) = std::fs::read(&path) {
+                                let fname = path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("dropped.png")
+                                    .to_string();
+                                uploader.start_upload(
+                                    rt_handle,
+                                    ctx.clone(),
+                                    conv_key.clone(),
+                                    fname,
+                                    bytes,
+                                    general.image_uploader.clone(),
+                                );
+                            }
+                        }
+                    }
+                }
             }
             let enter_only = !*show_color_picker
                 && general.enter_send

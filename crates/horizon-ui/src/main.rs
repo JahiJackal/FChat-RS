@@ -8,6 +8,7 @@ mod icons;
 mod media;
 mod modals;
 mod theme;
+mod uploader;
 
 use app::HorizonApp;
 
