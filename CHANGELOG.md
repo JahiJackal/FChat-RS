@@ -4,6 +4,22 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-14
+
+### Added
+- **Pinned EIcons (`EIcon Picker`)**:
+  - Split the EIcon Picker into two tabs: **Pinned** (opens first, with an optional filter box) and **Search**.
+  - Left-click any eicon to insert `[eicon]<name>[/eicon]`; right-click any eicon in either tab to pin/unpin (or pin by exact name from the top bar). Pinned eicons persist automatically in `general_settings.json`.
+- **Horizon Custom Name Colors**:
+  - Parses `[color=<color>]Horizon Color[/color]` from character profile descriptions for all 12 Horizon colors (`red`, `orange`, `yellow`, `green`, `cyan`, `purple`, `blue`, `pink`, `black`, `brown`, `white`, `gray`) with dark & light theme palettes.
+  - Persists discovered overrides in `name_color_overrides.json`, applies them everywhere character names are rendered, and adds a **Show Horizon custom name colors** toggle in **Settings → Appearance**.
+
+### Fixed
+- **Profile Age Infotag**: Only map numeric infotag values through `listitems` when `kind == "list"`, fixing numeric text fields like **Age** from displaying Build/Body Type strings.
+- **PM Unread Highlight**: Automatically clear the active conversation's unread highlight when the window & tab are focused or when switching away to another conversation, preventing PMs from turning orange after you reply and switch tabs.
+
+---
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
