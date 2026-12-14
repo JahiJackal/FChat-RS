@@ -5400,8 +5400,19 @@ fn render_character_hover_card(
     let name_color = palette.gender_color(gender, general.colorblind_mode);
     let status_col = palette.status_color(status);
     let screen = ctx.screen_rect();
-    let card_pos = screen.min + Vec2::new(12.0, 42.0);
     let card_width = 360.0_f32.min((screen.width() - 24.0).max(240.0));
+    let pointer_in_top_left = ctx
+        .input(|i| i.pointer.hover_pos())
+        .map(|p| p.x < screen.min.x + card_width + 44.0 && p.y < screen.min.y + 320.0)
+        .unwrap_or(false);
+    let card_pos = if pointer_in_top_left {
+        egui::pos2(
+            (screen.max.x - card_width - 36.0).max(screen.min.x + 12.0),
+            screen.min.y + 42.0,
+        )
+    } else {
+        screen.min + Vec2::new(12.0, 42.0)
+    };
 
     egui::Area::new(egui::Id::new("top_left_character_hover_card"))
         .order(egui::Order::Tooltip)
@@ -5425,11 +5436,11 @@ fn render_character_hover_card(
                         // Left: 76x76 profile pic with corner status indicator
                         let av_sz = 76.0_f32;
                         let (av_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(av_sz), Sense::hover());
+                            ui.allocate_exact_size(Vec2::splat(av_sz), Sense::empty());
                         if let Some((tex, sz)) = images.get_or_load_avatar(ctx, display_name) {
                             let mut av_ui =
                                 ui.new_child(egui::UiBuilder::new().max_rect(av_rect));
-                            add_avatar_image(&mut av_ui, &tex, sz, av_sz, 8.0, Sense::hover());
+                            add_avatar_image(&mut av_ui, &tex, sz, av_sz, 8.0, Sense::empty());
                         } else {
                             ui.painter().rect_filled(av_rect, 8.0, palette.sidebar_bg);
                         }
