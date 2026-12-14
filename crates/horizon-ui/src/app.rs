@@ -222,6 +222,7 @@ pub struct HorizonApp {
     last_theme: Option<(fchat_storage::ThemeKind, u32)>,
     last_font_path: Option<Option<PathBuf>>,
     last_saved_general_json: String,
+    ime_preedit_active: bool,
 }
 
 impl HorizonApp {
@@ -318,6 +319,7 @@ impl HorizonApp {
             last_theme: None,
             last_font_path: None,
             last_saved_general_json: initial_general_json,
+            ime_preedit_active: false,
         };
 
         // Pre-fetch F-List mapping list and sync eicon index automatically in background
@@ -1250,6 +1252,32 @@ impl HorizonApp {
 
 impl eframe::App for HorizonApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Workaround for egui 0.31 + winit X11 dead keys (', ", ~, ^, accents):
+        // X11 XIM sends `Ime::Commit` without a prior `Ime::Preedit`, which egui's TextEdit
+        // silently drops whenever the cursor is not at index 0. Convert orphan commits into
+        // normal `Event::Text` so dead keys work reliably everywhere.
+        ctx.input_mut(|i| {
+            for ev in &mut i.events {
+                match ev {
+                    egui::Event::Ime(egui::ImeEvent::Preedit(s)) => {
+                        self.ime_preedit_active = !s.is_empty();
+                    }
+                    egui::Event::Ime(egui::ImeEvent::Disabled) => {
+                        self.ime_preedit_active = false;
+                    }
+                    egui::Event::Ime(egui::ImeEvent::Commit(s)) => {
+                        if !self.ime_preedit_active {
+                            let committed = std::mem::take(s);
+                            *ev = egui::Event::Text(committed);
+                        } else {
+                            self.ime_preedit_active = false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+
         let palette = ThemePalette::for_theme(self.general.theme);
         let theme_key = (self.general.theme, (self.general.font_size * 10.0) as u32);
         if self.last_theme != Some(theme_key) {
