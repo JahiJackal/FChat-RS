@@ -2843,6 +2843,7 @@ fn render_chat_view(
                                         scope_id: &format!("sideprof:{partner}"),
                                         hover_preview_links: true,
                                         inlines: Some(&prof.inlines),
+                                        underline_users: true,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, &mut actions);
@@ -3161,6 +3162,7 @@ fn render_chat_view(
                                                     scope_id: &format!("pmstat:{partner}"),
                                                     hover_preview_links: true,
                                                     inlines: None,
+                                                    underline_users: true,
                                                 };
                                                 if let Some(act) = render_bbcode(ui, &st_nodes, &mut rctx) {
                                                     push_bbcode_action(act, &mut actions);
@@ -3377,6 +3379,7 @@ fn render_chat_view(
                                         scope_id: &format!("desc:{cid}"),
                                         hover_preview_links: true,
                                         inlines: None,
+                                        underline_users: true,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, &mut actions);
@@ -4094,6 +4097,7 @@ fn render_chat_view(
                                 scope_id: "bbcode_preview",
                                 hover_preview_links: true,
                                 inlines: None,
+                                underline_users: true,
                             };
                             let _ = render_bbcode(ui, &nodes, &mut rctx);
                         });
@@ -5086,6 +5090,7 @@ fn render_chat_message_group(
                                         scope_id: &scope,
                                         hover_preview_links: !is_dm,
                                         inlines: None,
+                                        underline_users: !is_console,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5118,6 +5123,7 @@ fn render_chat_message_group(
                                         scope_id: &scope,
                                         hover_preview_links: !is_dm,
                                         inlines: None,
+                                        underline_users: !is_console,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5170,6 +5176,7 @@ fn render_chat_message_group(
                                         scope_id: &scope,
                                         hover_preview_links: !is_dm,
                                         inlines: None,
+                                        underline_users: !is_console,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5227,6 +5234,7 @@ fn render_chat_message_group(
                                 scope_id: &scope,
                                 hover_preview_links: !is_dm,
                                 inlines: None,
+                                underline_users: !is_console,
                             };
                             if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                 push_bbcode_action(act, actions);
@@ -5348,6 +5356,7 @@ fn render_chat_message_group(
                                         scope_id: &scope,
                                         hover_preview_links: !is_dm,
                                         inlines: None,
+                                        underline_users: !is_console,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);

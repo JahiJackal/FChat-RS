@@ -1103,6 +1103,7 @@ fn show_profile_viewer(
                         scope_id: &format!("prof:{}", prof.id),
                         hover_preview_links: true,
                         inlines: Some(&prof.inlines),
+                        underline_users: true,
                     };
                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                         match act {
@@ -3198,6 +3199,7 @@ fn show_user_menu(
                                     scope_id: &format!("umenu:{target}"),
                                     hover_preview_links: true,
                                     inlines: None,
+                                    underline_users: true,
                                 };
                                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                     match act {
@@ -3968,6 +3970,7 @@ fn show_user_ads(
                                     scope_id: &scope,
                                     hover_preview_links: true,
                                     inlines: None,
+                                    underline_users: true,
                                 };
                                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                     match act {

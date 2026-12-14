@@ -54,6 +54,8 @@ pub struct BBCodeRenderCtx<'a> {
     pub hover_preview_links: bool,
     /// Optional profile inline images map for rendering `[img=id]alt[/img]` on character profiles.
     pub inlines: Option<&'a HashMap<String, ProfileInlineImage>>,
+    /// Whether `[user]` character mentions are underlined (false on Console, where names are bold only).
+    pub underline_users: bool,
 }
 
 /// Extract all unique URLs from a parsed BBCode AST (preserving order).
@@ -553,7 +555,7 @@ fn apply_style(
 ) -> RichText {
     let mut rt = RichText::new(text).size((base_size * style.scale).max(9.0));
     if style.bold {
-        rt = rt.strong();
+        rt = rt.family(crate::fonts::bold_font_family());
     }
     if style.italic {
         rt = rt.italics();
@@ -730,17 +732,15 @@ fn render_nodes(
                 } else {
                     name.clone()
                 };
+                let mut rt = RichText::new(display)
+                    .family(crate::fonts::bold_font_family())
+                    .size(rctx.base_font_size)
+                    .color(color);
+                if rctx.underline_users {
+                    rt = rt.underline();
+                }
                 let resp = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(display)
-                                .strong()
-                                .underline()
-                                .size(rctx.base_font_size)
-                                .color(color),
-                        )
-                        .sense(Sense::click()),
-                    )
+                    .add(egui::Label::new(rt).sense(Sense::click()))
                     .on_hover_text(format!("{name} (Left-click: Profile • Right-click: Options)"));
                 if resp.clicked() {
                     *action = Some(BBCodeAction::LeftClickUser(name.clone()));

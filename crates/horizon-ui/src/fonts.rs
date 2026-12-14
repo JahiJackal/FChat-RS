@@ -143,7 +143,38 @@ pub fn prettify_font_name(stem: &str) -> String {
 }
 
 static BUNDLED_ROBOTO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
+static BUNDLED_BOLD: &[u8] = include_bytes!("../assets/fonts/NotoSans-Bold.ttf");
 static BUNDLED_NOTO_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoEmoji-Regular.ttf");
+
+/// Dedicated egui font family that renders true bold glyphs (with full Unicode/emoji fallback).
+pub fn bold_font_family() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+/// Best-effort lookup for a bold sibling of a user-chosen font file (e.g. `Inter-Regular.ttf` -> `Inter-Bold.ttf`).
+fn find_bold_sibling(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    let stem = path.file_stem()?.to_str()?;
+    let ext = path.extension()?.to_str()?;
+
+    let mut candidates = Vec::new();
+    for (needle, repl) in [
+        ("-Regular", "-Bold"),
+        ("_Regular", "_Bold"),
+        ("Regular", "Bold"),
+        ("-Medium", "-Bold"),
+        ("-Light", "-Bold"),
+        ("-Book", "-Bold"),
+    ] {
+        if stem.contains(needle) {
+            candidates.push(dir.join(format!("{}.{ext}", stem.replace(needle, repl))));
+        }
+    }
+    candidates.push(dir.join(format!("{stem}-Bold.{ext}")));
+    candidates.push(dir.join(format!("{stem}Bold.{ext}")));
+
+    candidates.into_iter().find(|p| p.is_file() && p != path)
+}
 
 pub fn font_label_for_path(path: Option<&Path>) -> String {
     match path {
@@ -156,7 +187,7 @@ pub fn font_label_for_path(path: Option<&Path>) -> String {
     }
 }
 
-/// Apply the chosen primary UI font (defaulting to bundled Roboto Regular) plus system symbol fallbacks.
+/// Apply the chosen primary UI font (defaulting to bundled Roboto Regular) plus bold & system symbol fallbacks.
 pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Result<(), String> {
     let mut fonts = FontDefinitions::default();
 
@@ -169,7 +200,14 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
         prop.insert(0, "bundled_roboto".into());
     }
 
-    // If user chose a custom system/file font, put it ahead of Roboto
+    // Register bundled bold font for true bold rendering (egui's `.strong()` only changes color)
+    fonts.font_data.insert(
+        "bundled_bold".into(),
+        Arc::new(FontData::from_static(BUNDLED_BOLD)),
+    );
+    let mut bold_chain: Vec<String> = vec!["bundled_bold".into()];
+
+    // If user chose a custom system/file font, put it ahead of Roboto (and check for a bold sibling)
     if let Some(path) = custom_font_path {
         let bytes = fs::read(path)
             .map_err(|e| format!("Could not read font '{}': {e}", path.display()))?;
@@ -178,6 +216,15 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
             .insert("user_custom_ui".into(), Arc::new(FontData::from_owned(bytes)));
         if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
             prop.insert(0, "user_custom_ui".into());
+        }
+        if let Some(bold_path) = find_bold_sibling(path) {
+            if let Ok(bold_bytes) = fs::read(&bold_path) {
+                fonts.font_data.insert(
+                    "user_custom_ui_bold".into(),
+                    Arc::new(FontData::from_owned(bold_bytes)),
+                );
+                bold_chain.insert(0, "user_custom_ui_bold".into());
+            }
         }
     }
 
@@ -223,6 +270,7 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
                     prop.insert(pos, key.clone());
                     insert_at += 1;
                 }
+                bold_chain.push(key.clone());
                 if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
                     mono.push(key);
                 }
@@ -239,9 +287,20 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
         let pos = insert_at.min(prop.len());
         prop.insert(pos, "bundled_noto_emoji".into());
     }
+    bold_chain.push("bundled_noto_emoji".into());
     if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
         mono.push("bundled_noto_emoji".into());
     }
+
+    // Append egui's built-in fallback fonts at the tail of the bold family as well
+    if let Some(prop) = fonts.families.get(&FontFamily::Proportional) {
+        for name in prop {
+            if !bold_chain.contains(name) {
+                bold_chain.push(name.clone());
+            }
+        }
+    }
+    fonts.families.insert(bold_font_family(), bold_chain);
 
     ctx.set_fonts(fonts);
     Ok(())
