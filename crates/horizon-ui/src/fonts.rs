@@ -144,6 +144,8 @@ pub fn prettify_font_name(stem: &str) -> String {
 
 static BUNDLED_ROBOTO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 static BUNDLED_BOLD: &[u8] = include_bytes!("../assets/fonts/NotoSans-Bold.ttf");
+static BUNDLED_NOTO_SYMBOLS: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols-Regular.ttf");
+static BUNDLED_NOTO_SYMBOLS2: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
 static BUNDLED_NOTO_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoEmoji-Regular.ttf");
 
 /// Dedicated egui font family that renders true bold glyphs (with full Unicode/emoji fallback).
@@ -236,12 +238,11 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
     // - Decorative / ancient scripts frequently used in F-List names & statuses:
     //   Javanese (꧁꧂), Egyptian Hieroglyphs (𓊈𓊉), Cuneiform (𒆜), Canadian Aboriginal, Runic, Cherokee, Georgian
     let fallback_candidates = [
+        // Linux system fallbacks
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansMath-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansJavanese-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansEgyptianHieroglyphs-Regular.ttf",
         "/usr/share/fonts/noto/NotoSansCuneiform-Regular.ttf",
@@ -252,8 +253,14 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
         "/usr/share/fonts/noto/NotoSansArmenian-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuMathTeXGyre.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansMath-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+        // Windows system fallbacks (Segoe UI Symbol, Segoe UI, Arial, Cambria Math)
+        r"C:\Windows\Fonts\seguisym.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\seguiemj.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        // macOS system fallbacks
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
     ];
     let mut insert_at = if custom_font_path.is_some() { 2 } else { 1 };
     let mut loaded_paths = HashSet::new();
@@ -278,18 +285,26 @@ pub fn apply_fonts(ctx: &egui::Context, custom_font_path: Option<&Path>) -> Resu
         }
     }
 
-    // Always bundle Google's outline Noto Emoji so modern Unicode emojis (e.g. 🦴) render cleanly
-    fonts.font_data.insert(
-        "bundled_noto_emoji".into(),
-        Arc::new(FontData::from_static(BUNDLED_NOTO_EMOJI)),
-    );
-    if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
-        let pos = insert_at.min(prop.len());
-        prop.insert(pos, "bundled_noto_emoji".into());
-    }
-    bold_chain.push("bundled_noto_emoji".into());
-    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-        mono.push("bundled_noto_emoji".into());
+    // Always bundle Noto Sans Symbols, Symbols 2, and Noto Emoji so UI symbols
+    // (●, ◉, ♛, ◷, ○, ⚙, ⊘, ✎, ★, ✦, gender markers, and modern emojis) render
+    // cleanly on Windows, Linux, and macOS with zero missing-glyph squares.
+    for (key, data) in [
+        ("bundled_noto_symbols", BUNDLED_NOTO_SYMBOLS),
+        ("bundled_noto_symbols2", BUNDLED_NOTO_SYMBOLS2),
+        ("bundled_noto_emoji", BUNDLED_NOTO_EMOJI),
+    ] {
+        fonts
+            .font_data
+            .insert(key.into(), Arc::new(FontData::from_static(data)));
+        if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
+            let pos = insert_at.min(prop.len());
+            prop.insert(pos, key.into());
+            insert_at += 1;
+        }
+        bold_chain.push(key.into());
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+            mono.push(key.into());
+        }
     }
 
     // Append egui's built-in fallback fonts at the tail of the bold family as well
