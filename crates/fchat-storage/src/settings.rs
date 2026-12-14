@@ -258,6 +258,7 @@ pub struct GeneralSettings {
     pub gallery_thumb_size: f32,
     pub image_uploader: ImageUploaderSettings,
     pub search_history: Vec<SavedSearch>,
+    pub pinned_eicons: Vec<String>,
 }
 
 impl Default for GeneralSettings {
@@ -302,6 +303,7 @@ impl Default for GeneralSettings {
             gallery_thumb_size: 160.0,
             image_uploader: ImageUploaderSettings::default(),
             search_history: Vec::new(),
+            pinned_eicons: Vec::new(),
         }
     }
 }

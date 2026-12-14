@@ -144,7 +144,9 @@ pub struct ModalStates {
     pub backup_report: Option<BackupImportReport>,
 
     // Eicon picker
+    pub eicon_tab: usize, // 0=Pinned, 1=Search
     pub eicon_query: String,
+    pub eicon_pinned_filter: String,
     pub eicon_custom_input: String,
 
     // Manage channel
@@ -4338,7 +4340,7 @@ fn show_eicon_picker(
     ctx: &egui::Context,
     modals: &mut ModalStates,
     mut session: Option<&mut ChatSession>,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
     eicon_index: &[String],
@@ -4347,119 +4349,280 @@ fn show_eicon_picker(
 ) {
     let mut open = true;
     let mut picked_eicon: Option<String> = None;
+    let mut toggle_pin: Option<String> = None;
 
     show_centered_modal(
         ctx,
         "eicon_picker",
         "EIcon Picker",
-        [560.0, 480.0],
+        [580.0, 500.0],
         palette,
         &mut open,
         |ui| {
+            // Top tabs: Pinned (first) & Search (second)
             ui.horizontal(|ui| {
-                ui.label("Insert by name:");
-                let resp = ui.text_edit_singleline(&mut modals.eicon_custom_input);
+                ui.selectable_value(
+                    &mut modals.eicon_tab,
+                    0,
+                    format!("📌 Pinned ({})", general.pinned_eicons.len()),
+                );
+                ui.selectable_value(&mut modals.eicon_tab, 1, "🔍 Search");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("Left-click: Insert • Right-click: Pin / Unpin")
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                });
+            });
+            ui.separator();
+
+            // Quick insert / pin by exact name
+            ui.horizontal(|ui| {
+                ui.label("By name:");
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut modals.eicon_custom_input)
+                        .hint_text("eicon name...")
+                        .desired_width(220.0),
+                );
                 let enter_insert =
                     resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.button("Insert").clicked() || enter_insert)
-                    && !modals.eicon_custom_input.trim().is_empty()
-                {
-                    picked_eicon = Some(modals.eicon_custom_input.trim().to_string());
+                let trimmed = modals.eicon_custom_input.trim().to_string();
+                if (ui.button("Insert").clicked() || enter_insert) && !trimmed.is_empty() {
+                    picked_eicon = Some(trimmed.clone());
+                    modals.eicon_custom_input.clear();
+                }
+                if ui.button("📌 Pin").clicked() && !trimmed.is_empty() {
+                    if !general
+                        .pinned_eicons
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&trimmed))
+                    {
+                        general.pinned_eicons.push(trimmed);
+                    }
                     modals.eicon_custom_input.clear();
                 }
             });
             ui.separator();
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut modals.eicon_query)
-                        .hint_text("Search eicon index...")
-                        .desired_width(280.0),
-                );
-                if eicon_syncing && eicon_index.is_empty() {
-                    ui.spinner();
-                    ui.label(
-                        RichText::new("Downloading eicon index...")
-                            .small()
-                            .color(palette.text_muted),
-                    );
-                } else if eicon_syncing {
-                    ui.spinner();
-                    ui.label(
-                        RichText::new(format!("{} eicons (refreshing...)", eicon_index.len()))
-                            .small()
-                            .color(palette.text_muted),
-                    );
-                } else if !eicon_index.is_empty() {
-                    ui.label(
-                        RichText::new(format!("{} eicons", eicon_index.len()))
-                            .small()
-                            .color(palette.text_muted),
-                    );
-                } else {
-                    ui.label(
-                        RichText::new("Offline — retrying automatically")
-                            .small()
-                            .color(palette.text_muted),
-                    );
-                }
-            });
 
-            let q = modals.eicon_query.to_lowercase();
-            let list: Vec<String> = if q.is_empty() {
-                if let Some(sess) = &session {
-                    sess.char_settings
-                        .recent_eicons
-                        .iter()
-                        .chain(eicon_index.iter())
-                        .take(49)
-                        .cloned()
-                        .collect()
-                } else {
-                    eicon_index.iter().take(49).cloned().collect()
-                }
-            } else {
-                eicon_index
-                    .iter()
-                    .filter(|n| n.contains(&q))
-                    .take(49)
-                    .cloned()
-                    .collect()
-            };
-
-            ui.add_space(4.0);
-            if list.is_empty() {
-                let msg = if eicon_syncing {
-                    "Downloading eicon index in the background..."
-                } else if !q.is_empty() && !eicon_index.is_empty() {
-                    "No eicons match your search."
-                } else {
-                    "EIcon index unavailable right now (will retry automatically). You can still type any eicon name above."
-                };
-                ui.label(RichText::new(msg).color(palette.text_muted));
-            } else {
-                ScrollArea::vertical().show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for name in list {
-                            let url = eicon_url(&name, general.animated_eicons);
-                            if let Some(tex) = images.get_or_load(ui.ctx(), &url) {
-                                let resp = ui
-                                    .add(
-                                        egui::Image::new((tex.id(), Vec2::splat(50.0)))
-                                            .corner_radius(0.0)
-                                            .sense(egui::Sense::click()),
-                                    )
-                                    .on_hover_text(&name);
-                                if resp.clicked() {
-                                    picked_eicon = Some(name);
-                                }
-                            } else if ui.button(format!(":{name}:")).clicked() {
-                                picked_eicon = Some(name);
-                            }
+            if modals.eicon_tab == 0 {
+                // ─── TAB 0: PINNED EICONS ───────────────────────────────────
+                if !general.pinned_eicons.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut modals.eicon_pinned_filter)
+                                .hint_text("Filter pinned eicons...")
+                                .desired_width(260.0),
+                        );
+                        if !modals.eicon_pinned_filter.is_empty() && ui.small_button("×").clicked()
+                        {
+                            modals.eicon_pinned_filter.clear();
                         }
                     });
+                    ui.add_space(4.0);
+                }
+
+                let pf = modals.eicon_pinned_filter.trim().to_lowercase();
+                let pinned_list: Vec<String> = general
+                    .pinned_eicons
+                    .iter()
+                    .filter(|n| pf.is_empty() || n.to_lowercase().contains(&pf))
+                    .cloned()
+                    .collect();
+
+                if general.pinned_eicons.is_empty() {
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new(
+                            "No pinned eicons yet. Switch to the Search tab and right-click any eicon (or use 'Pin' above) to pin it here.",
+                        )
+                        .color(palette.text_muted),
+                    );
+                    ui.add_space(8.0);
+                    if ui.button("🔍 Go to Search").clicked() {
+                        modals.eicon_tab = 1;
+                    }
+                } else if pinned_list.is_empty() {
+                    ui.label(
+                        RichText::new("No pinned eicons match your filter.")
+                            .color(palette.text_muted),
+                    );
+                } else {
+                    ScrollArea::vertical()
+                        .id_salt("eicon_pinned_scroll")
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                for name in pinned_list {
+                                    let url = eicon_url(&name, general.animated_eicons);
+                                    let tooltip =
+                                        format!("{name}\nLeft-click: Insert • Right-click: Unpin");
+                                    if let Some(tex) = images.get_or_load(ui.ctx(), &url) {
+                                        let resp = ui
+                                            .add(
+                                                egui::Image::new((tex.id(), Vec2::splat(50.0)))
+                                                    .corner_radius(0.0)
+                                                    .sense(egui::Sense::click()),
+                                            )
+                                            .on_hover_text(&tooltip);
+                                        if resp.clicked() {
+                                            picked_eicon = Some(name);
+                                        } else if resp.secondary_clicked() {
+                                            toggle_pin = Some(name);
+                                        }
+                                    } else {
+                                        let resp = ui
+                                            .button(format!(":{name}:"))
+                                            .on_hover_text(&tooltip);
+                                        if resp.clicked() {
+                                            picked_eicon = Some(name);
+                                        } else if resp.secondary_clicked() {
+                                            toggle_pin = Some(name);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                }
+            } else {
+                // ─── TAB 1: SEARCH EICON INDEX ──────────────────────────────
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut modals.eicon_query)
+                            .hint_text("Search eicon index...")
+                            .desired_width(280.0),
+                    );
+                    if eicon_syncing && eicon_index.is_empty() {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("Downloading eicon index...")
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    } else if eicon_syncing {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!("{} eicons (refreshing...)", eicon_index.len()))
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    } else if !eicon_index.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{} eicons", eicon_index.len()))
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new("Offline — retrying automatically")
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    }
                 });
+
+                let q = modals.eicon_query.to_lowercase();
+                let list: Vec<String> = if q.is_empty() {
+                    if let Some(sess) = &session {
+                        sess.char_settings
+                            .recent_eicons
+                            .iter()
+                            .chain(eicon_index.iter())
+                            .take(64)
+                            .cloned()
+                            .collect()
+                    } else {
+                        eicon_index.iter().take(64).cloned().collect()
+                    }
+                } else {
+                    eicon_index
+                        .iter()
+                        .filter(|n| n.contains(&q))
+                        .take(64)
+                        .cloned()
+                        .collect()
+                };
+
+                ui.add_space(4.0);
+                if list.is_empty() {
+                    let msg = if eicon_syncing {
+                        "Downloading eicon index in the background..."
+                    } else if !q.is_empty() && !eicon_index.is_empty() {
+                        "No eicons match your search."
+                    } else {
+                        "EIcon index unavailable right now (will retry automatically). You can still type any eicon name above."
+                    };
+                    ui.label(RichText::new(msg).color(palette.text_muted));
+                } else {
+                    ScrollArea::vertical()
+                        .id_salt("eicon_search_scroll")
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                for name in list {
+                                    let is_pinned = general
+                                        .pinned_eicons
+                                        .iter()
+                                        .any(|p| p.eq_ignore_ascii_case(&name));
+                                    let url = eicon_url(&name, general.animated_eicons);
+                                    let tooltip = if is_pinned {
+                                        format!("{name} (Pinned)\nLeft-click: Insert • Right-click: Unpin")
+                                    } else {
+                                        format!("{name}\nLeft-click: Insert • Right-click: Pin")
+                                    };
+                                    if let Some(tex) = images.get_or_load(ui.ctx(), &url) {
+                                        let resp = ui
+                                            .add(
+                                                egui::Image::new((tex.id(), Vec2::splat(50.0)))
+                                                    .corner_radius(0.0)
+                                                    .sense(egui::Sense::click()),
+                                            )
+                                            .on_hover_text(&tooltip);
+                                        if is_pinned {
+                                            ui.painter().rect_stroke(
+                                                resp.rect,
+                                                0.0,
+                                                egui::Stroke::new(2.0_f32, palette.accent),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        if resp.clicked() {
+                                            picked_eicon = Some(name);
+                                        } else if resp.secondary_clicked() {
+                                            toggle_pin = Some(name);
+                                        }
+                                    } else {
+                                        let resp = ui
+                                            .button(if is_pinned {
+                                                format!("📌 :{name}:")
+                                            } else {
+                                                format!(":{name}:")
+                                            })
+                                            .on_hover_text(&tooltip);
+                                        if resp.clicked() {
+                                            picked_eicon = Some(name);
+                                        } else if resp.secondary_clicked() {
+                                            toggle_pin = Some(name);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                }
             }
         });
+
+    if let Some(name) = toggle_pin {
+        if let Some(pos) = general
+            .pinned_eicons
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(&name))
+        {
+            general.pinned_eicons.remove(pos);
+        } else {
+            general.pinned_eicons.push(name);
+        }
+    }
 
     if let Some(name) = picked_eicon {
         actions.push(ModalAction::InsertIntoInput(format!("[eicon]{name}[/eicon]")));
