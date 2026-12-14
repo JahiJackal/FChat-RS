@@ -330,7 +330,7 @@ impl ChatSession {
             return;
         }
         if let Some(prev) = self.conversation_mut(&self.selected_key.clone()) {
-            prev.last_read_id = prev.both_messages.back().map(|m| m.id);
+            prev.mark_read();
         }
         self.selected_key = key.to_string();
         if let Some(next) = self.conversation_mut(key) {
@@ -352,6 +352,9 @@ impl ChatSession {
             self.nav_index -= 1;
             let key = self.nav_history[self.nav_index].clone();
             if self.conversation(&key).is_some() {
+                if let Some(prev) = self.conversation_mut(&self.selected_key.clone()) {
+                    prev.mark_read();
+                }
                 self.selected_key = key.clone();
                 if let Some(c) = self.conversation_mut(&key) {
                     c.mark_read();
@@ -365,6 +368,9 @@ impl ChatSession {
             self.nav_index += 1;
             let key = self.nav_history[self.nav_index].clone();
             if self.conversation(&key).is_some() {
+                if let Some(prev) = self.conversation_mut(&self.selected_key.clone()) {
+                    prev.mark_read();
+                }
                 self.selected_key = key.clone();
                 if let Some(c) = self.conversation_mut(&key) {
                     c.mark_read();
@@ -514,6 +520,12 @@ impl ChatSession {
     /// Poll incoming WebSocket events, tick timers (typing pause, queued channel joins, automated ads).
     pub fn tick(&mut self, general: &GeneralSettings, window_focused: bool) -> bool {
         let mut changed = false;
+
+        // If the window & tab are focused, clear any unread highlight on the currently viewed conversation
+        if window_focused && self.active_conversation().unread != UnreadState::None {
+            self.active_conversation_mut().mark_read();
+            changed = true;
+        }
 
         // 1. Drain incoming WebSocket events
         let mut events = Vec::new();
