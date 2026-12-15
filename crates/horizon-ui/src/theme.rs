@@ -156,31 +156,74 @@ impl ThemePalette {
         visuals.override_text_color = Some(self.text_primary);
         visuals.selection.bg_fill = self.accent;
         visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        let corner = egui::CornerRadius::same(7);
+        let btn_rest_fill = if self.dark {
+            Color32::from_rgb(
+                self.panel_bg.r().saturating_add(10),
+                self.panel_bg.g().saturating_add(11),
+                self.panel_bg.b().saturating_add(14),
+            )
+        } else {
+            self.panel_bg
+        };
+        let btn_hover_fill = if self.dark {
+            Color32::from_rgb(
+                self.border.r().saturating_add(12),
+                self.border.g().saturating_add(14),
+                self.border.b().saturating_add(20),
+            )
+        } else {
+            self.border
+        };
+
         visuals.widgets.noninteractive.bg_fill = self.panel_bg;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
-        visuals.widgets.inactive.bg_fill = self.panel_bg;
-        visuals.widgets.inactive.weak_bg_fill = self.panel_bg;
+        visuals.widgets.noninteractive.corner_radius = corner;
+
+        visuals.widgets.inactive.bg_fill = btn_rest_fill;
+        visuals.widgets.inactive.weak_bg_fill = btn_rest_fill;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, self.border);
+        visuals.widgets.inactive.corner_radius = corner;
+        visuals.widgets.inactive.expansion = 0.0;
+
         visuals.widgets.hovered.bg_fill = self.accent_hover;
-        visuals.widgets.hovered.weak_bg_fill = self.border;
+        visuals.widgets.hovered.weak_bg_fill = btn_hover_fill;
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.5_f32, self.accent_hover);
         visuals.widgets.hovered.fg_stroke = Stroke::new(
             1.5_f32,
             if self.dark { Color32::WHITE } else { self.text_primary },
         );
+        visuals.widgets.hovered.corner_radius = corner;
+        visuals.widgets.hovered.expansion = 1.5;
+
         visuals.widgets.active.bg_fill = self.accent;
-        visuals.widgets.active.bg_stroke = Stroke::new(2.0_f32, self.accent);
+        visuals.widgets.active.weak_bg_fill = self.accent;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, self.accent_hover);
         visuals.widgets.active.fg_stroke = Stroke::new(
-            2.0_f32,
+            1.8_f32,
             if self.dark { Color32::WHITE } else { self.text_primary },
         );
+        visuals.widgets.active.corner_radius = corner;
+        visuals.widgets.active.expansion = 0.5;
+
+        visuals.widgets.open.corner_radius = corner;
         visuals.window_stroke = Stroke::new(1.0_f32, self.border);
+        visuals.window_corner_radius = egui::CornerRadius::same(9);
+        visuals.popup_shadow = egui::epaint::Shadow {
+            offset: [0, 3],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(if self.dark { 110 } else { 45 }),
+        };
         // Show pointing-hand cursor on all clickable widgets (buttons, cards, names, tabs)
         visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.style()).clone();
+        // Smooth hover/active animation & plush button padding
+        style.animation_time = 0.14;
+        style.spacing.button_padding = egui::Vec2::new(10.0, 4.5);
         // Widen the sidebar resize grab area so panel dividers are easy to discover
         style.interaction.resize_grab_radius_side = 7.0;
         let sz = font_size.clamp(11.0, 22.0);

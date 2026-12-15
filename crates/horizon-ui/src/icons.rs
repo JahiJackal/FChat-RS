@@ -419,7 +419,41 @@ pub fn paint_icon(painter: &Painter, center: Pos2, size: f32, kind: IconKind, co
     }
 }
 
-/// Compact 26x26 icon button for the BBCode formatting toolbar.
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 { ((x as f32) + (y as f32 - x as f32) * t).round() as u8 };
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+fn paint_animated_button_bg(
+    painter: &Painter,
+    rect: Rect,
+    radius: f32,
+    hover_t: f32,
+    fill: Color32,
+    active: bool,
+) -> Rect {
+    let draw_rect = rect.expand(hover_t * 0.8);
+    if hover_t > 0.02 || active {
+        let shadow_alpha = ((hover_t.max(if active { 0.8 } else { 0.0 })) * 85.0) as u8;
+        let shadow = egui::epaint::Shadow {
+            offset: [0, 2],
+            blur: 6,
+            spread: 0,
+            color: Color32::from_black_alpha(shadow_alpha),
+        };
+        painter.add(shadow.as_shape(draw_rect, radius));
+        painter.rect_filled(draw_rect, radius, fill);
+    }
+    draw_rect
+}
+
+/// Compact 26x26 icon button for the BBCode formatting toolbar with smooth hover animation & shadow.
 pub fn toolbar_icon_button(
     ui: &mut egui::Ui,
     icon: IconKind,
@@ -432,19 +466,19 @@ pub fn toolbar_icon_button(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
     let resp = resp.on_hover_text(tooltip);
-    if active {
-        ui.painter().rect_filled(rect, 4.0, active_bg);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, hover_bg);
-    }
+    let hover_t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered());
+    let bg = if active {
+        active_bg
+    } else {
+        lerp_color(Color32::TRANSPARENT, hover_bg, hover_t)
+    };
+    let draw_rect = paint_animated_button_bg(ui.painter(), rect, 7.0, hover_t, bg, active);
     let col = if active {
         Color32::WHITE
-    } else if resp.hovered() {
-        hover_col
     } else {
-        rest_col
+        lerp_color(rest_col, hover_col, hover_t)
     };
-    paint_icon(ui.painter(), rect.center(), 15.0, icon, col);
+    paint_icon(ui.painter(), draw_rect.center(), 15.0, icon, col);
     resp
 }
 
@@ -457,19 +491,19 @@ pub fn toolbar_glyph_button(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
     let resp = resp.on_hover_text(tooltip);
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, hover_bg);
-    }
+    let hover_t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered());
+    let bg = lerp_color(Color32::TRANSPARENT, hover_bg, hover_t);
+    let draw_rect = paint_animated_button_bg(ui.painter(), rect, 7.0, hover_t, bg, false);
     let mut child_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect)
+            .max_rect(draw_rect)
             .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
     );
     child_ui.add(egui::Label::new(text).selectable(false));
     resp
 }
 
-/// Render a clean modern icon + label button (used in the top bar).
+/// Render a clean modern icon + label button (used in the top bar) with smooth hover animation & shadow.
 pub fn icon_text_button(
     ui: &mut egui::Ui,
     icon: IconKind,
@@ -482,23 +516,23 @@ pub fn icon_text_button(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font_id, rest_col);
-    let pad_x = 8.0_f32;
+    let pad_x = 9.0_f32;
     let icon_sz = 14.0_f32;
     let gap = 5.0_f32;
     let total_w = pad_x * 2.0 + icon_sz + gap + galley.size().x;
     let total_h = 24.0_f32;
 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_w, total_h), egui::Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, 5.0, hover_bg);
-    }
-    let col = if resp.hovered() { hover_col } else { rest_col };
-    let icon_center = Pos2::new(rect.min.x + pad_x + icon_sz * 0.5, rect.center().y);
+    let hover_t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered());
+    let bg = lerp_color(Color32::TRANSPARENT, hover_bg, hover_t);
+    let draw_rect = paint_animated_button_bg(ui.painter(), rect, 7.0, hover_t, bg, false);
+    let col = lerp_color(rest_col, hover_col, hover_t);
+    let icon_center = Pos2::new(draw_rect.min.x + pad_x + icon_sz * 0.5, draw_rect.center().y);
     paint_icon(ui.painter(), icon_center, icon_sz, icon, col);
 
     let text_pos = Pos2::new(
-        rect.min.x + pad_x + icon_sz + gap,
-        rect.center().y - galley.size().y * 0.5,
+        draw_rect.min.x + pad_x + icon_sz + gap,
+        draw_rect.center().y - galley.size().y * 0.5,
     );
     let galley = ui
         .painter()
@@ -507,8 +541,7 @@ pub fn icon_text_button(
     resp
 }
 
-/// Borderless minimalist vector icon button for the conversation top bar,
-/// with optional numeric count pill or status indicator dot.
+/// Modern rounded vector icon button for the conversation top bar with hover animation & drop shadow.
 #[allow(clippy::too_many_arguments)]
 pub fn header_icon_button(
     ui: &mut egui::Ui,
@@ -540,32 +573,33 @@ pub fn header_icon_button(
 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::click());
     let resp = resp.on_hover_text(tooltip);
+    let pressed_or_active = resp.is_pointer_button_down_on() || active;
+    let hover_t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered());
 
-    if resp.is_pointer_button_down_on() || active {
-        ui.painter().rect_filled(rect, 6.0, active_bg);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 6.0, hover_bg);
-    }
-
-    let col = if resp.is_pointer_button_down_on() || active {
-        Color32::WHITE
-    } else if resp.hovered() {
-        hover_col
+    let bg = if pressed_or_active {
+        active_bg
     } else {
-        rest_col
+        lerp_color(Color32::TRANSPARENT, hover_bg, hover_t)
+    };
+    let draw_rect = paint_animated_button_bg(ui.painter(), rect, 8.0, hover_t, bg, pressed_or_active);
+
+    let col = if pressed_or_active {
+        Color32::WHITE
+    } else {
+        lerp_color(rest_col, hover_col, hover_t)
     };
 
     if let Some(g) = badge_galley {
-        let icon_center = Pos2::new(rect.min.x + 8.0 + icon_sz * 0.5, rect.center().y);
+        let icon_center = Pos2::new(draw_rect.min.x + 8.0 + icon_sz * 0.5, draw_rect.center().y);
         paint_icon(ui.painter(), icon_center, icon_sz, icon, col);
 
         let pill_w = (g.size().x + 8.0).max(16.0);
         let pill_h = (g.size().y + 3.0).max(14.0);
         let pill_rect = Rect::from_center_size(
-            Pos2::new(icon_center.x + icon_sz * 0.5 + 4.0 + pill_w * 0.5, rect.center().y),
+            Pos2::new(icon_center.x + icon_sz * 0.5 + 4.0 + pill_w * 0.5, draw_rect.center().y),
             Vec2::new(pill_w, pill_h),
         );
-        let pill_fill = if active || resp.is_pointer_button_down_on() {
+        let pill_fill = if pressed_or_active {
             Color32::from_rgba_unmultiplied(255, 255, 255, 55)
         } else {
             active_bg
@@ -577,7 +611,7 @@ pub fn header_icon_button(
         );
         ui.painter().galley(tpos, g, Color32::WHITE);
     } else {
-        paint_icon(ui.painter(), rect.center(), icon_sz, icon, col);
+        paint_icon(ui.painter(), draw_rect.center(), icon_sz, icon, col);
         if let Some(dot_col) = status_dot {
             ui.painter().circle_filled(
                 Pos2::new(rect.center().x + 8.0, rect.center().y - 7.0),
