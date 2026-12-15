@@ -270,9 +270,23 @@ impl HorizonApp {
             }),
         };
 
+        // Register bundled fonts (including the `bold` family) and theme BEFORE Frame 0 begins
+        let init_font_err = match apply_fonts(&cc.egui_ctx, general.custom_font_path.as_deref()) {
+            Ok(()) => None,
+            Err(e) => {
+                let _ = apply_fonts(&cc.egui_ctx, None);
+                Some(e)
+            }
+        };
+        let init_theme_key = (general.theme, (general.font_size * 10.0) as u32);
+        ThemePalette::for_theme(general.theme).apply_to_egui(&cc.egui_ctx, general.font_size);
+        let init_font_path = general.custom_font_path.clone();
+
         let (cached_eicon_as_of, cached_eicons) =
             settings_store.load_eicon_cache().unwrap_or((0, Vec::new()));
         let initial_general_json = serde_json::to_string(&general).unwrap_or_default();
+        let mut modals = ModalStates::default();
+        modals.font_error = init_font_err;
         let mut app = Self {
             rt,
             api,
@@ -285,7 +299,7 @@ impl HorizonApp {
             tabs: vec![initial_tab],
             active_tab_idx: 0,
             next_tab_id: 2,
-            modals: ModalStates::default(),
+            modals,
             show_bbcode_toolbar: true,
             show_bbcode_preview: false,
             show_color_picker: false,
@@ -317,8 +331,8 @@ impl HorizonApp {
             bg_rx,
             egui_ctx: cc.egui_ctx.clone(),
             auto_login_triggered: false,
-            last_theme: None,
-            last_font_path: None,
+            last_theme: Some(init_theme_key),
+            last_font_path: Some(init_font_path),
             last_saved_general_json: initial_general_json,
             ime_preedit_active: false,
         };
