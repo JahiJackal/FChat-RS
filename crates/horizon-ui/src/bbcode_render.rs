@@ -546,23 +546,26 @@ pub fn render_bbcode(
                 continue;
             }
             let icon_h = max_inline_icon_height(line_nodes);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if has_eicon {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                }
+            // Set interact_size.y BEFORE entering horizontal_wrapped so egui initializes
+            // the row height upfront and vertically centers text BEFORE and AFTER an eicon identically.
+            ui.scope(|ui| {
                 if icon_h > 0.0 {
-                    // Pre-set row height so text BEFORE and AFTER an icon vertically centers identically
                     ui.spacing_mut().interact_size.y = icon_h;
                 }
-                render_nodes(
-                    ui,
-                    line_nodes,
-                    TextStyleState::default(),
-                    rctx,
-                    &mut spoiler_counter,
-                    &mut action,
-                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    if has_eicon {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                    }
+                    render_nodes(
+                        ui,
+                        line_nodes,
+                        TextStyleState::default(),
+                        rctx,
+                        &mut spoiler_counter,
+                        &mut action,
+                    );
+                });
             });
         }
     });

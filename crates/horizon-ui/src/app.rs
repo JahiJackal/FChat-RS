@@ -1410,18 +1410,24 @@ impl eframe::App for HorizonApp {
         let mut add_tab_req = false;
 
         egui::TopBottomPanel::top("horizon_tab_bar")
-            .exact_height(34.0)
+            .exact_height(38.0)
             .frame(
                 egui::Frame::new()
                     .fill(palette.sidebar_bg)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .inner_margin(egui::Margin::symmetric(10, 5))
                     .stroke(Stroke::new(1.0_f32, palette.border)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("✦ F-Chat RS").strong().color(palette.accent_hover));
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(
+                        RichText::new("✦ F-Chat RS")
+                            .family(bold_font_family())
+                            .color(palette.accent_hover),
+                    );
                     ui.separator();
 
+                    let tab_h = 26.0_f32;
                     for (idx, tab) in self.tabs.iter().enumerate() {
                         let is_active = idx == self.active_tab_idx;
                         let mentions = tab.unread_mentions();
@@ -1438,11 +1444,20 @@ impl eframe::App for HorizonApp {
 
                         egui::Frame::new()
                             .fill(fill)
-                            .corner_radius(4.0)
-                            .inner_margin(egui::Margin::symmetric(8, 3))
-                            .stroke(Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(7.0)
+                            .inner_margin(egui::Margin::symmetric(8, 0))
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if is_active {
+                                    palette.accent_hover
+                                } else {
+                                    palette.border
+                                },
+                            ))
                             .show(ui, |ui| {
-                                ui.horizontal(|ui| {
+                                ui.set_height(tab_h);
+                                ui.horizontal_centered(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
                                     if let Some(ch_name) = tab.connected_character() {
                                         if let Some((tex, sz)) =
                                             self.images.get_or_load_avatar(ui.ctx(), ch_name)
@@ -1452,8 +1467,8 @@ impl eframe::App for HorizonApp {
                                                 &tex,
                                                 sz,
                                                 18.0,
-                                                3.0,
-                                                Sense::hover(),
+                                                4.0,
+                                                Sense::empty(),
                                             );
                                         }
                                     }
@@ -1462,12 +1477,21 @@ impl eframe::App for HorizonApp {
                                     } else {
                                         tab.title()
                                     };
+                                    let text_col = if is_active {
+                                        Color32::WHITE
+                                    } else if mentions > 0 {
+                                        Color32::BLACK
+                                    } else {
+                                        palette.text_primary
+                                    };
                                     let resp = ui.add(
                                         egui::Label::new(
                                             RichText::new(title)
-                                                .strong()
-                                                .color(if is_active { Color32::WHITE } else { palette.text_primary }),
+                                                .family(bold_font_family())
+                                                .size(12.5)
+                                                .color(text_col),
                                         )
+                                        .selectable(false)
                                         .sense(Sense::click()),
                                     );
                                     if resp.clicked() {
@@ -1476,15 +1500,66 @@ impl eframe::App for HorizonApp {
                                     if resp.middle_clicked() {
                                         close_tab_req = Some(idx);
                                     }
-                                    if ui.small_button("×").clicked() {
+                                    let (close_rect, close_resp) =
+                                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    if close_resp.hovered() {
+                                        ui.painter().rect_filled(
+                                            close_rect,
+                                            4.0,
+                                            Color32::from_rgba_unmultiplied(0, 0, 0, 55),
+                                        );
+                                    }
+                                    paint_icon(
+                                        ui.painter(),
+                                        close_rect.center(),
+                                        11.0,
+                                        IconKind::Close,
+                                        text_col,
+                                    );
+                                    if close_resp.clicked() {
                                         close_tab_req = Some(idx);
                                     }
                                 });
                             });
                     }
 
-                    if self.tabs.len() < MAX_TABS && ui.button("+").on_hover_text("New Character Tab (max 3)").clicked() {
-                        add_tab_req = true;
+                    if self.tabs.len() < MAX_TABS {
+                        let (plus_rect, plus_resp) =
+                            ui.allocate_exact_size(Vec2::splat(tab_h), Sense::click());
+                        let plus_resp = plus_resp.on_hover_text("New Character Tab (max 3)");
+                        let plus_fill = if plus_resp.hovered() {
+                            palette.panel_bg
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        ui.painter().rect(
+                            plus_rect,
+                            7.0,
+                            plus_fill,
+                            Stroke::new(
+                                1.0_f32,
+                                if plus_resp.hovered() {
+                                    palette.accent_hover
+                                } else {
+                                    palette.border
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        paint_icon(
+                            ui.painter(),
+                            plus_rect.center(),
+                            13.0,
+                            IconKind::Plus,
+                            if plus_resp.hovered() {
+                                palette.text_primary
+                            } else {
+                                palette.text_muted
+                            },
+                        );
+                        if plus_resp.clicked() {
+                            add_tab_req = true;
+                        }
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3666,7 +3741,7 @@ fn render_chat_view(
             let parser = BBCodeParser::chat().with_disallowed(general.disallowed_tags.clone());
             let find_low = find_query.to_lowercase();
 
-            ScrollArea::vertical()
+            let scroll_out = ScrollArea::vertical()
                 .id_salt(format!("msg_scroll:{conv_key}"))
                 .max_height(feed_height)
                 .stick_to_bottom(true)
@@ -3738,16 +3813,111 @@ fn render_chat_view(
 
             ui.separator();
 
-            // 3. Typing / Info / Error Status Strips
+            // 3. Floating Typing Indicator Overlay (renders above the chat feed so it never shifts the input)
             if conv_kind == ConversationKind::Private {
-                match sess.active_conversation().typing_status {
-                    TypingStatus::Typing => {
-                        ui.label(RichText::new(format!("{conv_name} is typing...")).small().italics().color(palette.text_muted));
-                    }
-                    TypingStatus::Paused => {
-                        ui.label(RichText::new(format!("{conv_name} has entered text.")).small().italics().color(palette.text_muted));
-                    }
-                    TypingStatus::Clear => {}
+                let typing_state = sess.active_conversation().typing_status;
+                let is_active = typing_state != TypingStatus::Clear;
+                let fade_id = egui::Id::new(("typing_overlay_fade", &conv_key));
+                let last_label_id = egui::Id::new(("typing_overlay_last_lbl", &conv_key));
+                let fade = ctx.animate_bool_with_time(fade_id, is_active, 0.22);
+
+                if is_active {
+                    let lbl = match typing_state {
+                        TypingStatus::Typing => format!("{conv_name} is typing"),
+                        TypingStatus::Paused => format!("{conv_name} has entered text"),
+                        TypingStatus::Clear => String::new(),
+                    };
+                    ctx.data_mut(|d| d.insert_temp(last_label_id, (lbl, typing_state == TypingStatus::Typing)));
+                }
+
+                if fade > 0.01 {
+                    let (label_text, animate_dots) = ctx
+                        .data(|d| d.get_temp::<(String, bool)>(last_label_id))
+                        .unwrap_or_else(|| (format!("{conv_name} is typing"), true));
+                    let chat_rect = scroll_out.inner_rect;
+                    let slide_y = (1.0 - fade) * 6.0;
+                    let anchor = egui::pos2(chat_rect.min.x + 12.0, chat_rect.max.y - 34.0 + slide_y);
+
+                    let bg_a = (228.0 * fade) as u8;
+                    let border_a = (150.0 * fade) as u8;
+                    let text_a = (240.0 * fade) as u8;
+                    let shadow_a = (115.0 * fade) as u8;
+                    let bg_col = Color32::from_rgba_unmultiplied(
+                        palette.panel_bg.r(),
+                        palette.panel_bg.g(),
+                        palette.panel_bg.b(),
+                        bg_a,
+                    );
+                    let border_col = Color32::from_rgba_unmultiplied(
+                        palette.accent.r(),
+                        palette.accent.g(),
+                        palette.accent.b(),
+                        border_a,
+                    );
+                    let text_col = Color32::from_rgba_unmultiplied(
+                        palette.text_primary.r(),
+                        palette.text_primary.g(),
+                        palette.text_primary.b(),
+                        text_a,
+                    );
+                    let dot_col = Color32::from_rgba_unmultiplied(
+                        palette.accent_hover.r(),
+                        palette.accent_hover.g(),
+                        palette.accent_hover.b(),
+                        text_a,
+                    );
+
+                    egui::Area::new(egui::Id::new(("typing_overlay_area", &conv_key)))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(anchor)
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            egui::Frame::new()
+                                .fill(bg_col)
+                                .stroke(Stroke::new(1.0_f32, border_col))
+                                .corner_radius(13.0)
+                                .inner_margin(egui::Margin::symmetric(11, 5))
+                                .shadow(egui::epaint::Shadow {
+                                    offset: [0, 4],
+                                    blur: 14,
+                                    spread: 1,
+                                    color: Color32::from_black_alpha(shadow_a),
+                                })
+                                .show(ui, |ui| {
+                                    ui.horizontal_centered(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        // Animated 3-dot wave when actively typing
+                                        let (dots_rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(22.0, 14.0),
+                                            Sense::empty(),
+                                        );
+                                        let t = ctx.input(|i| i.time) as f32;
+                                        for i in 0..3 {
+                                            let bob = if animate_dots {
+                                                ((t * 6.5 - i as f32 * 0.9).sin().max(0.0)) * 3.5
+                                            } else {
+                                                0.0
+                                            };
+                                            let cx = dots_rect.min.x + 4.0 + i as f32 * 7.0;
+                                            let cy = dots_rect.center().y + 1.5 - bob;
+                                            ui.painter().circle_filled(
+                                                egui::pos2(cx, cy),
+                                                2.4,
+                                                dot_col,
+                                            );
+                                        }
+                                        if animate_dots {
+                                            ctx.request_repaint();
+                                        }
+                                        ui.label(
+                                            RichText::new(label_text)
+                                                .small()
+                                                .italics()
+                                                .color(text_col),
+                                        );
+                                    });
+                                });
+                        });
                 }
             }
             if let Some(info) = sess.active_conversation().info_text.clone() {
