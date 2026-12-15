@@ -3739,8 +3739,33 @@ fn render_chat_view(
 
             ui.add_space(4.0);
 
-            // 2. Message List Area (leaves exact room at bottom for unified toolbar + full-width input)
-            let bottom_reserved = 128.0
+            // 2. Message List Area (leaves exact room at bottom for toolbar + auto-expanding input up to 3x)
+            let base_input_h = 74.0_f32;
+            let max_input_h = base_input_h * 3.0;
+            let draft_text = sess.active_conversation().entered_text();
+            let draft_wrap_w = (ui.available_width() - 32.0).max(120.0);
+            let measured_text_h = if draft_text.is_empty() {
+                0.0
+            } else {
+                ui.painter()
+                    .layout(
+                        draft_text.to_string(),
+                        egui::FontId::proportional(general.font_size),
+                        palette.text_primary,
+                        draft_wrap_w,
+                    )
+                    .size()
+                    .y
+            };
+            let target_input_h = (measured_text_h + 28.0).clamp(base_input_h, max_input_h);
+            let input_box_h = ctx.animate_value_with_time(
+                egui::Id::new(("chat_input_box_h", &conv_key)),
+                target_input_h,
+                0.08,
+            );
+
+            let bottom_reserved = 54.0
+                + input_box_h
                 + if *show_bbcode_preview { 64.0 } else { 0.0 }
                 + if *show_color_picker { 68.0 } else { 0.0 };
             let feed_height = (ui.available_height() - bottom_reserved).max(120.0);
@@ -4410,19 +4435,9 @@ fn render_chat_view(
                     }
                 }
 
-                // Right-aligned controls on the exact same bar: Send, Chat/Ad toggle, Byte counter
+                // Right-aligned controls on the exact same bar: Chat/Ad mode toggle
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Send").strong().color(Color32::WHITE))
-                                .fill(if is_sending_ads { palette.warning } else { palette.accent })
-                                .min_size(Vec2::new(56.0, 24.0)),
-                        )
-                        .clicked()
-                    {
-                        should_send = true;
-                    }
 
                     if conv_kind == ConversationKind::Channel {
                         let server_mode = conv_chan_id
@@ -4452,18 +4467,6 @@ fn render_chat_view(
                             }
                         }
                     }
-
-                    let cur_bytes = sess.active_conversation().entered_text().len();
-                    let counter_color = if cur_bytes > max_bytes {
-                        palette.danger
-                    } else {
-                        palette.text_muted
-                    };
-                    ui.label(
-                        RichText::new(format!("{cur_bytes} / {max_bytes}"))
-                            .small()
-                            .color(counter_color),
-                    );
                 });
             });
 
@@ -4734,23 +4737,23 @@ fn render_chat_view(
             } else {
                 palette.input_bg
             };
-            let rem_h = ui.available_height().max(64.0);
+            let rem_h = ui.available_height().max(base_input_h);
 
-            egui::Frame::new()
+            let input_frame = egui::Frame::new()
                 .fill(input_fill)
                 .stroke(Stroke::new(1.0_f32, palette.border))
-                .corner_radius(6.0)
+                .corner_radius(7.0)
                 .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.set_min_height((rem_h - 14.0).max(52.0));
+                    ui.set_min_height((rem_h - 14.0).max(56.0));
                     ScrollArea::vertical()
                         .id_salt(format!("chat_input_scroll:{conv_key}"))
-                        .max_height((rem_h - 14.0).max(52.0))
+                        .max_height((rem_h - 14.0).max(56.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             let resp = ui.add_sized(
-                                Vec2::new(ui.available_width(), (rem_h - 16.0).max(50.0)),
+                                Vec2::new(ui.available_width(), (rem_h - 16.0).max(54.0)),
                                 egui::TextEdit::multiline(sess.active_conversation_mut().entered_text_mut())
                                     .id(text_edit_id)
                                     .frame(false)
@@ -4776,6 +4779,43 @@ fn render_chat_view(
                             }
                         });
                 });
+
+            // Non-clickable character/byte limit counter painted at the bottom-right inside the text input
+            let cur_bytes = sess.active_conversation().entered_text().len();
+            let counter_color = if cur_bytes > max_bytes {
+                palette.danger
+            } else {
+                Color32::from_rgba_unmultiplied(
+                    palette.text_muted.r(),
+                    palette.text_muted.g(),
+                    palette.text_muted.b(),
+                    190,
+                )
+            };
+            let counter_galley = ui.painter().layout_no_wrap(
+                format!("{cur_bytes} / {max_bytes}"),
+                egui::FontId::proportional(11.0),
+                counter_color,
+            );
+            let pad = Vec2::new(6.0, 2.0);
+            let pill_sz = counter_galley.size() + pad * 2.0;
+            let frame_rect = input_frame.response.rect;
+            let pill_rect = egui::Rect::from_min_size(
+                egui::pos2(
+                    frame_rect.max.x - pill_sz.x - 8.0,
+                    frame_rect.max.y - pill_sz.y - 5.0,
+                ),
+                pill_sz,
+            );
+            let pill_bg = Color32::from_rgba_unmultiplied(
+                input_fill.r(),
+                input_fill.g(),
+                input_fill.b(),
+                215,
+            );
+            ui.painter().rect_filled(pill_rect, 4.0, pill_bg);
+            ui.painter()
+                .galley(pill_rect.min + pad, counter_galley, counter_color);
 
             if input_changed && conv_kind == ConversationKind::Private {
                 sess.notify_pm_input_changed(&conv_key);
