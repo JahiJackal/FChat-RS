@@ -4,6 +4,7 @@ mod app;
 mod audio;
 mod bbcode_render;
 mod fonts;
+mod hover_card;
 mod icons;
 mod media;
 mod media_ui;
