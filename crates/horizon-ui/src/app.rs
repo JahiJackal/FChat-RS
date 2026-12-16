@@ -901,6 +901,10 @@ impl HorizonApp {
                 ModalAction::OpenUrl(url) => {
                     let _ = open::that(url);
                 }
+                ModalAction::OpenMediaLightbox(url) => {
+                    self.modals.media_lightbox_url = Some(url);
+                    self.modals.media_lightbox_zoom = None;
+                }
                 ModalAction::SaveGeneralSettings => {
                     self.settings_store.save_general(&self.general);
                     let new_log_root = self
@@ -2022,11 +2026,33 @@ impl eframe::App for HorizonApp {
         pending_actions.extend(modal_actions);
         self.execute_modal_actions(ctx, pending_actions);
 
+        // Standalone Media Lightbox (clicked DM embed or profile inline image)
+        if let Some(url) = self.modals.media_lightbox_url.clone() {
+            let mut lightbox_actions = Vec::new();
+            let closed = crate::media_ui::render_media_lightbox(
+                ctx,
+                &url,
+                &mut self.modals.media_lightbox_zoom,
+                &palette,
+                &mut self.images,
+                &mut lightbox_actions,
+            );
+            if closed {
+                self.modals.media_lightbox_url = None;
+                self.modals.media_lightbox_zoom = None;
+            }
+            if !lightbox_actions.is_empty() {
+                self.execute_modal_actions(ctx, lightbox_actions);
+            }
+        }
+
         // Top-left floating Character Hover Preview Card (works over main chat and Character Search)
-        if matches!(
-            self.modals.active,
-            ActiveModal::None | ActiveModal::CharacterSearch
-        ) {
+        if self.modals.media_lightbox_url.is_none()
+            && matches!(
+                self.modals.active,
+                ActiveModal::None | ActiveModal::CharacterSearch
+            )
+        {
             if let Some(hovered_name) = get_hovered_character(ctx) {
                 if let Some(TabMode::Connected(sess)) =
                     self.tabs.get(self.active_tab_idx).map(|t| &t.mode)
@@ -6277,5 +6303,6 @@ fn push_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::RightClickUser(u) => actions.push(ModalAction::OpenUserMenu(u)),
         BBCodeAction::JoinChannel(cid) => actions.push(ModalAction::JoinChannel(cid)),
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
+        BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
     }
 }

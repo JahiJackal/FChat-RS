@@ -6,6 +6,7 @@ mod bbcode_render;
 mod fonts;
 mod icons;
 mod media;
+mod media_ui;
 mod modals;
 mod theme;
 mod uploader;

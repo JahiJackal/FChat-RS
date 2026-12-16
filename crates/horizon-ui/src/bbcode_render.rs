@@ -1,8 +1,7 @@
-use crate::media::{
-    add_avatar_image, fit_media_size, looks_like_media_url, ImageCache, MediaStatus,
-};
+use crate::media::{add_avatar_image, fit_media_size, ImageCache, MediaStatus};
+pub use crate::media_ui::{render_dm_media_embeds, render_hover_media_preview};
 use crate::theme::{gender_marker, ThemePalette};
-use egui::{Color32, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, RichText, Sense, Ui, Vec2};
 use fchat_bbcode::{BBCodeColor, BBCodeNode};
 use fchat_protocol::{eicon_url, inline_image_url, Character, ProfileInlineImage};
 use fchat_storage::ColorblindMode;
@@ -36,6 +35,7 @@ pub enum BBCodeAction {
     RightClickUser(String),
     JoinChannel(String),
     OpenUrl(String),
+    OpenMediaLightbox(String),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -111,142 +111,6 @@ fn collect_urls(nodes: &[BBCodeNode], out: &mut Vec<String>, seen: &mut HashSet<
             | BBCodeNode::Collapse { children: c, .. } => collect_urls(c, out, seen),
             _ => {}
         }
-    }
-}
-
-/// Render inline embedded image & video cards below a DM message.
-pub fn render_dm_media_embeds(
-    ui: &mut Ui,
-    urls: &[String],
-    scope_id: &str,
-    palette: &ThemePalette,
-    images: &mut ImageCache,
-    collapsed_embeds: &mut HashSet<String>,
-) -> Option<BBCodeAction> {
-    let mut action = None;
-    for (idx, href) in urls.iter().enumerate() {
-        let embed_key = format!("{scope_id}:emb:{idx}");
-        if collapsed_embeds.contains(&embed_key) {
-            if ui
-                .small_button(RichText::new(format!("▶ Show embed ({})", short_url_label(href))).color(palette.text_muted))
-                .clicked()
-            {
-                collapsed_embeds.remove(&embed_key);
-            }
-            continue;
-        }
-
-        match images.get_or_load_media(ui.ctx(), href) {
-            MediaStatus::NotMedia => {}
-            MediaStatus::Loading => {
-                if looks_like_media_url(href) {
-                    egui::Frame::new()
-                        .fill(palette.panel_bg)
-                        .stroke(Stroke::new(1.0_f32, palette.border))
-                        .corner_radius(6.0)
-                        .inner_margin(egui::Margin::symmetric(8, 6))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(
-                                    RichText::new(format!("Loading media preview ({})...", short_url_label(href)))
-                                        .small()
-                                        .color(palette.text_muted),
-                                );
-                            });
-                        });
-                }
-            }
-            MediaStatus::Ready {
-                texture,
-                size,
-                is_video,
-            } => {
-                let disp = fit_media_size(size, 380.0, 280.0);
-                egui::Frame::new()
-                    .fill(palette.panel_bg)
-                    .stroke(Stroke::new(1.0_f32, palette.border))
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let badge = if is_video { "▶ VIDEO" } else { "🖼 IMAGE" };
-                            ui.label(
-                                RichText::new(format!("{badge}  {}×{}", size[0], size[1]))
-                                    .small()
-                                    .color(if is_video { palette.warning } else { palette.text_muted }),
-                            );
-                            if ui.small_button("Open").on_hover_text(href).clicked() {
-                                action = Some(BBCodeAction::OpenUrl(href.clone()));
-                            }
-                            if ui.small_button("Hide").clicked() {
-                                collapsed_embeds.insert(embed_key.clone());
-                            }
-                        });
-                        let resp = ui
-                            .add(
-                                egui::Image::new((texture.id(), disp))
-                                    .corner_radius(4.0)
-                                    .sense(Sense::click()),
-                            )
-                            .on_hover_text(if is_video {
-                                format!("Click to open full video in browser\n{href}")
-                            } else {
-                                format!("Click to open full image in browser\n{href}")
-                            });
-                        if resp.clicked() {
-                            action = Some(BBCodeAction::OpenUrl(href.clone()));
-                        }
-                    });
-            }
-        }
-    }
-    action
-}
-
-/// Render a hover media preview widget inside an `on_hover_ui` tooltip.
-pub fn render_hover_media_preview(
-    ui: &mut Ui,
-    href: &str,
-    palette: &ThemePalette,
-    images: &mut ImageCache,
-) {
-    match images.get_or_load_media(ui.ctx(), href) {
-        MediaStatus::Ready {
-            texture,
-            size,
-            is_video,
-        } => {
-            let disp = fit_media_size(size, 360.0, 280.0);
-            if is_video {
-                ui.label(
-                    RichText::new(format!("▶ VIDEO PREVIEW ({}×{})", size[0], size[1]))
-                        .small()
-                        .strong()
-                        .color(palette.warning),
-                );
-            }
-            ui.add(egui::Image::new((texture.id(), disp)).corner_radius(4.0));
-            ui.label(RichText::new(short_url_label(href)).small().color(palette.text_muted));
-        }
-        MediaStatus::Loading => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(RichText::new("Loading preview...").small().color(palette.text_muted));
-            });
-            ui.label(RichText::new(href).small().color(palette.text_muted));
-        }
-        MediaStatus::NotMedia => {
-            ui.label(RichText::new(href).small().color(palette.text_primary));
-        }
-    }
-}
-
-fn short_url_label(url: &str) -> String {
-    if url.len() <= 54 {
-        url.to_string()
-    } else {
-        format!("{}…", &url[..53])
     }
 }
 
@@ -733,13 +597,14 @@ fn render_nodes(
                 if resp.clicked() {
                     *action = Some(BBCodeAction::OpenUrl(href.clone()));
                 }
+                crate::media_ui::attach_link_context_menu(&resp, href, action);
                 if rctx.hover_preview_links {
                     let palette = rctx.palette;
                     resp.on_hover_ui(|ui| {
                         render_hover_media_preview(ui, href, palette, rctx.images);
                     });
                 } else {
-                    resp.on_hover_text(href);
+                    resp.on_hover_text(format!("{href}\nRight-click to copy link"));
                 }
             }
             BBCodeNode::User(name) => {
@@ -845,10 +710,26 @@ fn render_nodes(
                                         .corner_radius(4.0)
                                         .sense(Sense::click()),
                                 )
-                                .on_hover_text(hover);
+                                .on_hover_text(format!(
+                                    "{hover}\nClick to expand • Right-click to copy link"
+                                ));
                             if resp.clicked() {
-                                *action = Some(BBCodeAction::OpenUrl(url));
+                                *action = Some(BBCodeAction::OpenMediaLightbox(url.clone()));
                             }
+                            resp.context_menu(|ui| {
+                                if ui.button("📋 Copy Image Link").clicked() {
+                                    ui.ctx().copy_text(url.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.button("🔍 View Full Size").clicked() {
+                                    *action = Some(BBCodeAction::OpenMediaLightbox(url.clone()));
+                                    ui.close_menu();
+                                }
+                                if ui.button("🌐 Open in Browser").clicked() {
+                                    *action = Some(BBCodeAction::OpenUrl(url.clone()));
+                                    ui.close_menu();
+                                }
+                            });
                         }
                         MediaStatus::Loading => {
                             ui.horizontal(|ui| {
