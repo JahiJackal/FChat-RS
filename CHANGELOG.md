@@ -4,6 +4,38 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.0] - 2026-12-15
+
+### Added
+- **Click-to-Expand Media Lightbox & Right-Click Copy Link**:
+  - Left-clicking a DM inline media embed or profile `[img]` inline image now opens an in-app fullscreen darkened **Media Lightbox** with `Fit / 100% / 150% / 200%` zoom, `Copy Link`, `Browser`, and `Close` (`Esc` or click-outside).
+  - Right-clicking any `[url]` link, DM embed, profile `[img]`, or profile gallery image (cards, FullView, and lightbox) opens a context menu with **Copy Link** / **Copy Image Link**, **View Full Size** / **View in Lightbox**, and **Open in Browser**.
+- **Persistent Drag-and-Drop Sidebar Reordering**:
+  - Hold and drag any Private Message card or Channel row (ungrouped or inside a channel group) to reorder with a floating drag ghost pill and accent insertion indicator; disabled drag-to-scroll on the sidebar list so dragging reorders cleanly while mouse wheel and scrollbar scroll normally.
+  - Persists custom PM and channel order in `CharacterSettings` (`private_order` / `channel_order`) so conversations snap into your preferred order across restarts and async channel joins.
+- **Avatars for All Character Search Results**:
+  - **Looking for RP** results keep their larger **56×56** cards with status text, while **Other Statuses** rows now also display compact **28×28** rounded profile pics with corner status dots.
+
+### Changed
+- **Modernized Buttons & Hover Animations**:
+  - Upgraded buttons and toolbar icon buttons across the app with rounded 7px corners, subtle drop shadows, and smooth hover/press animations.
+- **Streamlined Auto-Expanding Chat Input**:
+  - Removed the redundant **Send** button (Enter sends, Shift+Enter inserts a newline).
+  - Moved the byte/character limit counter into a non-clickable overlay in the bottom-right corner of the input box.
+  - Chat input now automatically grows vertically as you type longer posts, up to 3× its base height.
+- **Floating Animated Typing Indicator**:
+  - DM typing status now renders as a floating frosted pill overlay above the conversation with animated dots instead of pushing the chat input bar down.
+- **Modular UI Refactoring**:
+  - Extracted media/embed/gallery/lightbox UI into `media_ui.rs`, sidebar conversation cards & drag-and-drop into `sidebar_list.rs`, and the Character Search modal into `search_modal.rs`.
+
+### Fixed
+- **Startup Crash (Frame 0 Font Binding)**: Registered the custom `bold` font family and initial theme in `HorizonApp::new` before the first frame renders.
+- **Character Search Filter Bar Clipping**: Reserved scrollbar width and switched filter rows to right-to-left button placement so the **Show all** / **Hide** button on Genders, Orientations, Languages, and other categories never clips outside the modal.
+- **EIcon Line Vertical Alignment**: Set row `interact_size.y` before entering `horizontal_wrapped` so text before and after `[eicon]` tags centers identically on the same line.
+- **Top Bar Character Tab Alignment**: Aligned character tab cards cleanly across the top bar.
+
+---
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
