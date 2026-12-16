@@ -428,6 +428,7 @@ impl ChatSession {
                 }
             }
             self.private_convs.push(conv);
+            self.apply_private_order();
             // Update recent PMs (cap 50)
             self.char_settings
                 .recent_private
@@ -439,6 +440,92 @@ impl ChatSession {
             self.save_char_settings();
         }
         key
+    }
+
+    /// Reorder a private conversation relative to another (`insert_after` = below target) and persist.
+    pub fn reorder_private_conversation(
+        &mut self,
+        from_key: &str,
+        to_key: &str,
+        insert_after: bool,
+    ) {
+        if !move_item_relative(&mut self.private_convs, |c| c.key == from_key, |c| c.key == to_key, insert_after) {
+            return;
+        }
+        let current_ids: Vec<String> = self
+            .private_convs
+            .iter()
+            .map(|c| c.key.to_lowercase())
+            .collect();
+        self.char_settings.private_order =
+            merge_saved_order(&current_ids, &self.char_settings.private_order, 200);
+        // Keep pinned_private aligned with the user's preferred order
+        let order = &self.char_settings.private_order;
+        self.char_settings.pinned_private.sort_by_key(|p| {
+            let low = p.to_lowercase();
+            order.iter().position(|o| o == &low).unwrap_or(usize::MAX)
+        });
+        self.save_char_settings();
+    }
+
+    /// Reorder a channel conversation relative to another (`insert_after` = below target) and persist.
+    pub fn reorder_channel_conversation(
+        &mut self,
+        from_key: &str,
+        to_key: &str,
+        insert_after: bool,
+    ) {
+        if !move_item_relative(&mut self.channel_convs, |c| c.key == from_key, |c| c.key == to_key, insert_after) {
+            return;
+        }
+        let current_ids: Vec<String> = self
+            .channel_convs
+            .iter()
+            .filter_map(|c| c.channel_id.as_deref())
+            .map(|id| id.to_lowercase())
+            .collect();
+        self.char_settings.channel_order =
+            merge_saved_order(&current_ids, &self.char_settings.channel_order, 200);
+        let order = &self.char_settings.channel_order;
+        self.char_settings.pinned_channels.sort_by_key(|cid| {
+            let low = cid.to_lowercase();
+            order.iter().position(|o| o == &low).unwrap_or(usize::MAX)
+        });
+        for grp in &mut self.char_settings.channel_groups {
+            grp.channels.sort_by_key(|cid| {
+                let low = cid.to_lowercase();
+                order.iter().position(|o| o == &low).unwrap_or(usize::MAX)
+            });
+        }
+        self.save_char_settings();
+    }
+
+    /// Stably sort `private_convs` according to the user's persisted `private_order`.
+    pub fn apply_private_order(&mut self) {
+        if self.char_settings.private_order.is_empty() {
+            return;
+        }
+        let order = &self.char_settings.private_order;
+        self.private_convs.sort_by_key(|c| {
+            let low = c.key.to_lowercase();
+            order.iter().position(|o| o == &low).unwrap_or(usize::MAX)
+        });
+    }
+
+    /// Stably sort `channel_convs` according to the user's persisted `channel_order`.
+    pub fn apply_channel_order(&mut self) {
+        if self.char_settings.channel_order.is_empty() {
+            return;
+        }
+        let order = &self.char_settings.channel_order;
+        self.channel_convs.sort_by_key(|c| {
+            let low = c
+                .channel_id
+                .as_deref()
+                .unwrap_or(&c.key)
+                .to_lowercase();
+            order.iter().position(|o| o == &low).unwrap_or(usize::MAX)
+        });
     }
 
     pub fn close_conversation(&mut self, key: &str) {
@@ -1372,6 +1459,7 @@ impl ChatSession {
                             }
                         }
                         self.channel_convs.push(conv);
+                        self.apply_channel_order();
                         // Record recent channel
                         self.char_settings
                             .recent_channels
@@ -2321,5 +2409,87 @@ async fn run_ws_loop(
             return;
         }
         attempt += 1;
+    }
+}
+
+/// Move the element matching `is_from` to just before or just after the element matching `is_to`.
+/// Returns `true` if the slice order actually changed.
+fn move_item_relative<T>(
+    items: &mut Vec<T>,
+    is_from: impl Fn(&T) -> bool,
+    is_to: impl Fn(&T) -> bool,
+    insert_after: bool,
+) -> bool {
+    let Some(from_idx) = items.iter().position(&is_from) else {
+        return false;
+    };
+    let Some(to_idx) = items.iter().position(&is_to) else {
+        return false;
+    };
+    if from_idx == to_idx {
+        return false;
+    }
+    let item = items.remove(from_idx);
+    // Re-locate target after removal so indices are always exact
+    let Some(new_to_idx) = items.iter().position(&is_to) else {
+        items.insert(from_idx.min(items.len()), item);
+        return false;
+    };
+    let insert_idx = if insert_after {
+        (new_to_idx + 1).min(items.len())
+    } else {
+        new_to_idx
+    };
+    items.insert(insert_idx, item);
+    insert_idx != from_idx
+}
+
+/// Build an updated persisted order list: all currently open IDs in their exact new order,
+/// followed by any previously remembered (currently closed) IDs so reopening them keeps their order.
+fn merge_saved_order(current_open: &[String], previous: &[String], cap: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(current_open.len() + previous.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    for id in current_open {
+        let low = id.to_lowercase();
+        if seen.insert(low.clone()) {
+            out.push(low);
+        }
+    }
+    for id in previous {
+        let low = id.to_lowercase();
+        if seen.insert(low.clone()) {
+            out.push(low);
+        }
+    }
+    out.truncate(cap);
+    out
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn test_move_item_relative_up_and_down() {
+        let mut v = vec!["a", "b", "c", "d"];
+        // Drag "d" before "b" -> ["a", "d", "b", "c"]
+        assert!(move_item_relative(&mut v, |x| *x == "d", |x| *x == "b", false));
+        assert_eq!(v, vec!["a", "d", "b", "c"]);
+
+        // Drag "a" after "b" -> ["d", "b", "a", "c"]
+        assert!(move_item_relative(&mut v, |x| *x == "a", |x| *x == "b", true));
+        assert_eq!(v, vec!["d", "b", "a", "c"]);
+
+        // Drag "b" after "d" is a no-op (already right after "d")
+        assert!(!move_item_relative(&mut v, |x| *x == "b", |x| *x == "d", true));
+        assert_eq!(v, vec!["d", "b", "a", "c"]);
+    }
+
+    #[test]
+    fn test_merge_saved_order_preserves_closed_items() {
+        let cur = vec!["c".to_string(), "a".to_string()];
+        let prev = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let merged = merge_saved_order(&cur, &prev, 10);
+        assert_eq!(merged, vec!["c", "a", "b"]);
     }
 }

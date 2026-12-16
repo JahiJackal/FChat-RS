@@ -11,6 +11,10 @@ use crate::icons::{
 };
 use crate::media::{add_avatar_image, ImageCache};
 use crate::modals::{render_modals, ActiveModal, ModalAction, ModalStates};
+use crate::sidebar_list::{
+    render_channel_row, render_pm_card, ChannelRowEvent, PmRowEvent, SidebarDragKind,
+    SidebarDragTracker,
+};
 use crate::theme::{gender_marker, status_glyph, ThemePalette};
 use crate::uploader::{self, ImageUploadManager, UploadPhase};
 use chrono::Local;
@@ -2402,7 +2406,10 @@ fn render_chat_view(
             ui.add_space(4.0);
             ui.separator();
 
-            ScrollArea::vertical().show(ui, |ui| {
+            ScrollArea::vertical()
+                .drag_to_scroll(false)
+                .show(ui, |ui| {
+                let mut drag_tracker = SidebarDragTracker::begin(ctx);
                 // Modern Console Card
                 let cons_sel = sess.selected_key == CONSOLE_KEY;
                 if render_console_card(
@@ -2500,6 +2507,7 @@ fn render_chat_view(
 
                     match render_pm_card(
                         ui,
+                        &pm.key,
                         partner,
                         &pm.name,
                         ch_opt,
@@ -2511,6 +2519,7 @@ fn render_chat_view(
                         general,
                         palette,
                         images,
+                        &mut drag_tracker,
                     ) {
                         PmRowEvent::Select => select_key = Some(pm.key.clone()),
                         PmRowEvent::Close => close_key = Some(pm.key.clone()),
@@ -2641,6 +2650,7 @@ fn render_chat_view(
                                         .any(|p| p.eq_ignore_ascii_case(cid));
                                     let ev = render_channel_row(
                                         ui,
+                                        &ch.key,
                                         &ch.name,
                                         is_sel,
                                         is_pinned,
@@ -2649,7 +2659,8 @@ fn render_chat_view(
                                         ch.ad_runner.active,
                                         palette,
                                         &groups_snapshot,
-                                        cid,
+                                        Some(grp.id.clone()),
+                                        &mut drag_tracker,
                                     );
                                     match ev {
                                         ChannelRowEvent::Select => select_key = Some(ch.key.clone()),
@@ -2677,6 +2688,7 @@ fn render_chat_view(
                         .any(|p| p.eq_ignore_ascii_case(cid));
                     let ev = render_channel_row(
                         ui,
+                        &ch.key,
                         &ch.name,
                         is_sel,
                         is_pinned,
@@ -2685,7 +2697,8 @@ fn render_chat_view(
                         ch.ad_runner.active,
                         palette,
                         &groups_snapshot,
-                        cid,
+                        None,
+                        &mut drag_tracker,
                     );
                     match ev {
                         ChannelRowEvent::Select => select_key = Some(ch.key.clone()),
@@ -2696,6 +2709,24 @@ fn render_chat_view(
                     }
                 }
 
+                if let Some(op) = drag_tracker.finish(ctx, palette) {
+                    match op.kind {
+                        SidebarDragKind::Private => {
+                            sess.reorder_private_conversation(
+                                &op.from_key,
+                                &op.to_key,
+                                op.insert_after,
+                            );
+                        }
+                        SidebarDragKind::Channel(_) => {
+                            sess.reorder_channel_conversation(
+                                &op.from_key,
+                                &op.to_key,
+                                op.insert_after,
+                            );
+                        }
+                    }
+                }
                 if let Some(k) = select_key {
                     sess.select_conversation(&k);
                 }
@@ -4852,457 +4883,6 @@ fn render_chat_view(
         });
 
     (actions, do_logout)
-}
-
-enum ChannelRowEvent {
-    None,
-    Select,
-    Close,
-    TogglePin,
-    MoveToGroup(String),
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_channel_row(
-    ui: &mut egui::Ui,
-    name: &str,
-    selected: bool,
-    is_pinned: bool,
-    unread: UnreadState,
-    unread_count: usize,
-    ads_active: bool,
-    palette: &ThemePalette,
-    groups: &[ChannelGroup],
-    _cid: &str,
-) -> ChannelRowEvent {
-    let mut event = ChannelRowEvent::None;
-    let font_size = ui.style().text_styles[&egui::TextStyle::Body].size * 0.94;
-    let row_h = (font_size * 1.65 + 10.0).max(30.0).ceil();
-    let total_w = ui.available_width();
-    let (row_rect, row_resp) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
-
-    // Sub-rects: [26px Pin] [Flexible Name] [26px Close]
-    let btn_w = 26.0_f32;
-    let pin_rect = egui::Rect::from_min_size(row_rect.min, Vec2::new(btn_w, row_h));
-    let close_rect = egui::Rect::from_min_size(
-        egui::pos2(row_rect.max.x - btn_w, row_rect.min.y),
-        Vec2::new(btn_w, row_h),
-    );
-
-    let pin_resp = ui
-        .interact(pin_rect, row_resp.id.with("pin"), Sense::click())
-        .on_hover_text(if is_pinned {
-            "Unpin channel"
-        } else {
-            "Pin channel (auto-join)"
-        });
-    let close_resp = ui
-        .interact(close_rect, row_resp.id.with("close"), Sense::click())
-        .on_hover_text("Leave channel");
-
-    let row_hovered = row_resp.hovered() || pin_resp.hovered() || close_resp.hovered();
-    let unread_fill = if palette.dark {
-        if row_hovered {
-            Color32::from_rgb(0x6e, 0x1b, 0x22)
-        } else {
-            Color32::from_rgb(0x54, 0x14, 0x1a)
-        }
-    } else if row_hovered {
-        Color32::from_rgb(0xf4, 0xc2, 0xc7)
-    } else {
-        Color32::from_rgb(0xf8, 0xd4, 0xd8)
-    };
-
-    let fill = if selected {
-        palette.accent
-    } else {
-        match unread {
-            UnreadState::Mention => palette.warning,
-            UnreadState::Unread => unread_fill,
-            UnreadState::None => {
-                if row_hovered {
-                    palette.border
-                } else {
-                    palette.panel_bg
-                }
-            }
-        }
-    };
-    let border_col = if selected {
-        palette.accent_hover
-    } else if unread == UnreadState::Unread {
-        palette.danger
-    } else {
-        palette.border
-    };
-
-    let painter = ui.painter();
-    painter.rect(
-        row_rect,
-        4.0,
-        fill,
-        Stroke::new(1.0_f32, border_col),
-        egui::StrokeKind::Inside,
-    );
-
-    // Left Pin button
-    if pin_resp.hovered() {
-        painter.rect_filled(
-            pin_rect.shrink(3.0),
-            4.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
-        );
-    }
-    let pin_col = if is_pinned {
-        if selected {
-            Color32::WHITE
-        } else if unread == UnreadState::Mention {
-            Color32::BLACK
-        } else {
-            Color32::from_rgb(0xf2, 0xcd, 0x00)
-        }
-    } else if pin_resp.hovered() {
-        if selected { Color32::WHITE } else { palette.text_primary }
-    } else if selected {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 130)
-    } else if unread == UnreadState::Mention {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 120)
-    } else {
-        palette.text_muted
-    };
-    paint_icon(painter, pin_rect.center(), 13.0, IconKind::Pin, pin_col);
-
-    // Right Close button
-    if close_resp.hovered() {
-        painter.rect_filled(
-            close_rect.shrink(3.0),
-            4.0,
-            Color32::from_rgba_unmultiplied(220, 50, 50, 55),
-        );
-    }
-    let close_col = if close_resp.hovered() {
-        palette.danger
-    } else if selected {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 180)
-    } else if unread == UnreadState::Mention {
-        Color32::from_rgb(40, 40, 40)
-    } else {
-        palette.text_muted
-    };
-    paint_icon(painter, close_rect.center(), 12.0, IconKind::Close, close_col);
-
-    // Middle Channel Name + Unread Badge + Active Ad Indicator (clipped cleanly between Pin and Close)
-    let text_col = if selected {
-        Color32::WHITE
-    } else if unread == UnreadState::Mention {
-        Color32::BLACK
-    } else if unread == UnreadState::Unread {
-        palette.text_primary
-    } else {
-        palette.text_primary
-    };
-    let mut label = name.to_string();
-    if unread_count > 0 {
-        label.push_str(&format!(" ({unread_count})"));
-    }
-    let text_left = pin_rect.max.x + 2.0;
-    let text_right = close_rect.min.x - if ads_active { 12.0 } else { 4.0 };
-    let text_rect = egui::Rect::from_min_max(
-        egui::pos2(text_left, row_rect.min.y),
-        egui::pos2(text_right.max(text_left + 8.0), row_rect.max.y),
-    );
-    let font_size = ui.style().text_styles[&egui::TextStyle::Body].size * 0.94;
-    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(font_size), text_col);
-    let text_pos = egui::pos2(text_rect.min.x, text_rect.center().y - galley.size().y * 0.5);
-    painter.with_clip_rect(text_rect).galley(text_pos, galley, text_col);
-
-    if ads_active {
-        painter.circle_filled(
-            egui::pos2(close_rect.min.x - 6.0, row_rect.center().y),
-            3.5,
-            palette.success,
-        );
-    }
-
-    // Event dispatch (specific sub-buttons take priority over row click)
-    if pin_resp.clicked() {
-        event = ChannelRowEvent::TogglePin;
-    } else if close_resp.clicked() || row_resp.middle_clicked() {
-        event = ChannelRowEvent::Close;
-    } else if row_resp.clicked() {
-        event = ChannelRowEvent::Select;
-    }
-
-    row_resp.context_menu(|ui| {
-        if ui
-            .button(if is_pinned {
-                "Unpin Channel"
-            } else {
-                "Pin Channel (Auto-Join)"
-            })
-            .clicked()
-        {
-            event = ChannelRowEvent::TogglePin;
-            ui.close_menu();
-        }
-        for g in groups {
-            if ui.button(format!("Move to group '{}'", g.name)).clicked() {
-                event = ChannelRowEvent::MoveToGroup(g.id.clone());
-                ui.close_menu();
-            }
-        }
-        if ui.button("Leave Channel").clicked() {
-            event = ChannelRowEvent::Close;
-            ui.close_menu();
-        }
-    });
-
-    ui.add_space(3.0);
-    event
-}
-
-enum PmRowEvent {
-    None,
-    Select,
-    Close,
-    TogglePin,
-    OpenProfile,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_pm_card(
-    ui: &mut egui::Ui,
-    partner: &str,
-    display_name: &str,
-    ch_opt: Option<&fchat_protocol::Character>,
-    selected: bool,
-    is_pinned: bool,
-    unread: UnreadState,
-    unread_count: usize,
-    typing_status: TypingStatus,
-    general: &GeneralSettings,
-    palette: &ThemePalette,
-    images: &mut ImageCache,
-) -> PmRowEvent {
-    let mut event = PmRowEvent::None;
-    let st = ch_opt.map(|c| c.status).unwrap_or(Status::Offline);
-
-    // Scale card height dynamically with the user's configured font size so status text never clips
-    let name_font_sz = (general.font_size * 0.94).max(11.5);
-    let sub_font_sz = (general.font_size * 0.80).max(10.5);
-    let text_block_h = ((name_font_sz + sub_font_sz) * 1.35 + 4.0).ceil();
-    let row_h = (text_block_h + 12.0).max(46.0).ceil();
-    let total_w = ui.available_width();
-    let (row_rect, row_resp) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
-
-    // Dedicated Close button rect on the right edge, interacted AFTER row_resp so clicks always register
-    let close_sz = 24.0_f32;
-    let close_rect = egui::Rect::from_center_size(
-        egui::pos2(row_rect.max.x - 16.0, row_rect.center().y),
-        Vec2::splat(close_sz),
-    );
-    let close_resp = ui
-        .interact(close_rect, row_resp.id.with("pm_close"), Sense::click())
-        .on_hover_text("Close PM");
-
-    let row_hovered = row_resp.hovered() || close_resp.hovered();
-    let unread_fill = if palette.dark {
-        if row_hovered {
-            Color32::from_rgb(0x6e, 0x1b, 0x22)
-        } else {
-            Color32::from_rgb(0x54, 0x14, 0x1a)
-        }
-    } else if row_hovered {
-        Color32::from_rgb(0xf4, 0xc2, 0xc7)
-    } else {
-        Color32::from_rgb(0xf8, 0xd4, 0xd8)
-    };
-
-    let fill = if selected {
-        palette.accent
-    } else {
-        match unread {
-            UnreadState::Mention => palette.warning,
-            UnreadState::Unread => unread_fill,
-            UnreadState::None => {
-                if row_hovered {
-                    Color32::from_rgba_unmultiplied(
-                        palette.panel_bg.r().saturating_add(14),
-                        palette.panel_bg.g().saturating_add(14),
-                        palette.panel_bg.b().saturating_add(18),
-                        255,
-                    )
-                } else {
-                    palette.panel_bg
-                }
-            }
-        }
-    };
-    let border_col = if selected {
-        palette.accent_hover
-    } else if unread == UnreadState::Unread {
-        palette.danger
-    } else if row_hovered {
-        palette.accent_hover
-    } else {
-        palette.border
-    };
-
-    let painter = ui.painter();
-    painter.rect(
-        row_rect,
-        6.0,
-        fill,
-        Stroke::new(1.0_f32, border_col),
-        egui::StrokeKind::Inside,
-    );
-
-    // Left avatar with corner status dot badge (scales gently with larger card heights)
-    let pad_x = 7.0_f32;
-    let mut text_left = row_rect.min.x + pad_x;
-    if general.show_avatars {
-        let av_sz = (row_h - 12.0).clamp(34.0, 44.0);
-        let av_rect = egui::Rect::from_center_size(
-            egui::pos2(row_rect.min.x + pad_x + av_sz * 0.5, row_rect.center().y),
-            Vec2::splat(av_sz),
-        );
-        if let Some((tex, sz)) = images.get_or_load_avatar(ui.ctx(), partner) {
-            let mut av_ui = ui.new_child(egui::UiBuilder::new().max_rect(av_rect));
-            add_avatar_image(&mut av_ui, &tex, sz, av_sz, 5.0, Sense::hover());
-        } else {
-            ui.painter().rect_filled(av_rect, 5.0, palette.body_bg);
-        }
-        let dot_center = egui::pos2(av_rect.max.x - 2.5, av_rect.max.y - 2.5);
-        ui.painter().circle_filled(dot_center, 4.8, fill);
-        ui.painter()
-            .circle_filled(dot_center, 3.4, palette.status_color(st));
-        text_left = av_rect.max.x + 8.0;
-    }
-
-    // Middle text block: bold gender-colored name + unread badge on top, status/typing below
-    let name_color = if selected {
-        Color32::WHITE
-    } else if unread == UnreadState::Mention {
-        Color32::BLACK
-    } else if let Some(cc) = images.effective_name_color_override(partner) {
-        palette.character_name_color(
-            Gender::None,
-            Some(cc),
-            general.colorblind_mode,
-            general.show_horizon_name_colors,
-        )
-    } else if let Some(ch) = ch_opt {
-        palette.gender_color(ch.effective_gender(), general.colorblind_mode)
-    } else {
-        palette.text_primary
-    };
-    let meta_color = if selected {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 215)
-    } else if unread == UnreadState::Mention {
-        Color32::from_rgb(30, 30, 30)
-    } else if typing_status != TypingStatus::Clear {
-        palette.accent_hover
-    } else {
-        palette.text_muted
-    };
-
-    let text_right = (close_rect.min.x - 4.0).max(text_left + 12.0);
-    let text_top = (row_rect.center().y - text_block_h * 0.5).max(row_rect.min.y + 4.0);
-    let text_rect = egui::Rect::from_min_max(
-        egui::pos2(text_left, text_top),
-        egui::pos2(text_right, (text_top + text_block_h).min(row_rect.max.y - 3.0)),
-    );
-    let pin_mark = if is_pinned { "📌 " } else { "" };
-    let unread_suffix = if unread_count > 0 {
-        format!(" ({unread_count})")
-    } else {
-        String::new()
-    };
-    let name_str = format!("{pin_mark}{display_name}{unread_suffix}");
-    let sub_str = match typing_status {
-        TypingStatus::Typing => "✎ Typing...",
-        TypingStatus::Paused => "… Entered text",
-        TypingStatus::Clear => st.display_name(),
-    };
-
-    let mut text_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(text_rect)
-            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-    );
-    text_ui.set_clip_rect(ui.clip_rect().intersect(text_rect));
-    text_ui.spacing_mut().item_spacing.y = 2.0;
-    text_ui.add(
-        egui::Label::new(
-            RichText::new(name_str)
-                .strong()
-                .size(name_font_sz)
-                .color(name_color),
-        )
-        .truncate()
-        .selectable(false),
-    );
-    text_ui.add(
-        egui::Label::new(
-            RichText::new(sub_str)
-                .size(sub_font_sz)
-                .color(meta_color),
-        )
-        .truncate()
-        .selectable(false),
-    );
-
-    // Right Close icon button
-    let painter = ui.painter();
-    if close_resp.hovered() {
-        painter.rect_filled(
-            close_rect,
-            4.0,
-            Color32::from_rgba_unmultiplied(220, 50, 50, 55),
-        );
-    }
-    let close_col = if close_resp.hovered() {
-        palette.danger
-    } else if selected {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 190)
-    } else if unread == UnreadState::Mention {
-        Color32::from_rgb(40, 40, 40)
-    } else {
-        palette.text_muted
-    };
-    paint_icon(painter, close_rect.center(), 12.0, IconKind::Close, close_col);
-
-    if row_hovered && !close_resp.hovered() {
-        mark_hovered_character(ui.ctx(), partner);
-    }
-
-    // Dispatch events (Close button strictly takes precedence over row click)
-    if close_resp.clicked() || row_resp.middle_clicked() {
-        event = PmRowEvent::Close;
-    } else if row_resp.clicked() {
-        event = PmRowEvent::Select;
-    }
-
-    row_resp.context_menu(|ui| {
-        if ui
-            .button(if is_pinned { "Unpin PM" } else { "Pin PM" })
-            .clicked()
-        {
-            event = PmRowEvent::TogglePin;
-            ui.close_menu();
-        }
-        if ui.button("View Profile").clicked() {
-            event = PmRowEvent::OpenProfile;
-            ui.close_menu();
-        }
-        if ui.button("Close PM").clicked() {
-            event = PmRowEvent::Close;
-            ui.close_menu();
-        }
-    });
-
-    ui.add_space(3.0);
-    event
 }
 
 /// Sleek modern Console card matching the left sidebar's PM & Channel cards.

@@ -368,6 +368,10 @@ impl Default for ConversationSettings {
 pub struct CharacterSettings {
     pub pinned_channels: Vec<String>,
     pub pinned_private: Vec<String>,
+    /// User-defined sidebar order for private message conversations (lowercased partner names).
+    pub private_order: Vec<String>,
+    /// User-defined sidebar order for channels (lowercased channel IDs).
+    pub channel_order: Vec<String>,
     pub channel_groups: Vec<ChannelGroup>,
     pub channel_modes: HashMap<String, ChannelMode>,
     pub conversation_settings: HashMap<String, ConversationSettings>,
