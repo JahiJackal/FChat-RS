@@ -7,7 +7,7 @@ use fchat_core::ConversationKind;
 use fchat_protocol::TypingStatus;
 
 /// Track conversation switches for a tab.
-/// When switching into a DM, schedules scrolling to the most recent message and focusing the chat input.
+/// When switching into a DM or channel, schedules scrolling to the most recent message and focusing the chat input.
 pub fn track_conversation_switch(
     ctx: &egui::Context,
     own_character: &str,
@@ -18,9 +18,12 @@ pub fn track_conversation_switch(
     let prev: Option<String> = ctx.data(|d| d.get_temp(last_key_id));
     if prev.as_deref() != Some(conv_key) {
         ctx.data_mut(|d| d.insert_temp(last_key_id, conv_key.to_string()));
-        if conv_kind == ConversationKind::Private {
+        if matches!(
+            conv_kind,
+            ConversationKind::Private | ConversationKind::Channel
+        ) {
             request_scroll_to_bottom(ctx, own_character, conv_key, 2);
-            let focus_id = egui::Id::new(("chat_pending_dm_focus", own_character));
+            let focus_id = egui::Id::new(("chat_pending_input_focus", own_character));
             ctx.data_mut(|d| d.insert_temp(focus_id, conv_key.to_string()));
         }
     }
@@ -64,8 +67,8 @@ pub fn take_scroll_to_bottom(
     }
 }
 
-/// If a DM was just opened/switched to and no modal is blocking input, focus its chat input box.
-pub fn apply_pending_dm_focus(
+/// If a DM or channel was just opened/switched to and no modal is blocking input, focus its chat input box.
+pub fn apply_pending_input_focus(
     ctx: &egui::Context,
     own_character: &str,
     conv_key: &str,
@@ -73,10 +76,15 @@ pub fn apply_pending_dm_focus(
     modal_open: bool,
     text_edit_id: egui::Id,
 ) {
-    if modal_open || conv_kind != ConversationKind::Private {
+    if modal_open
+        || !matches!(
+            conv_kind,
+            ConversationKind::Private | ConversationKind::Channel
+        )
+    {
         return;
     }
-    let focus_id = egui::Id::new(("chat_pending_dm_focus", own_character));
+    let focus_id = egui::Id::new(("chat_pending_input_focus", own_character));
     let pending: Option<String> = ctx.data(|d| d.get_temp(focus_id));
     if pending.as_deref() == Some(conv_key) {
         ctx.memory_mut(|m| m.request_focus(text_edit_id));

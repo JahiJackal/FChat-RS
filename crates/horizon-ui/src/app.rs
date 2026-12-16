@@ -3976,7 +3976,7 @@ fn render_chat_view(
 
             // 4. BBCode Keyboard Shortcuts, Ctrl+D Color Autocomplete, & Icon Formatting Toolbar
             let text_edit_id = egui::Id::new(format!("chat_input:{conv_key}"));
-            crate::chat_overlays::apply_pending_dm_focus(
+            crate::chat_overlays::apply_pending_input_focus(
                 ctx,
                 &sess.own_character,
                 &conv_key,

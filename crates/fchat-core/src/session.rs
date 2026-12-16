@@ -417,8 +417,8 @@ impl ChatSession {
         let key = partner.to_lowercase();
         if !self.private_convs.iter().any(|c| c.key == key) {
             let mut conv = Conversation::private(partner);
-            // Load last 20 messages from Horizon-compatible binary log
-            if let Ok(backlog) = self.log_store.get_backlog(&self.own_character, &key, 20) {
+            // Load last 100 messages from Horizon-compatible binary log
+            if let Ok(backlog) = self.log_store.get_backlog(&self.own_character, &key, 100) {
                 for rec in backlog {
                     let id = self.alloc_msg_id();
                     let is_own = rec.sender.eq_ignore_ascii_case(&self.own_character);
@@ -1446,9 +1446,9 @@ impl ChatSession {
                             .copied()
                             .unwrap_or(ChannelMode::Both);
                         let mut conv = Conversation::channel(channel.clone(), title.clone(), saved_mode);
-                        // Load last 20 backlog messages
+                        // Load last 100 backlog messages
                         if let Ok(backlog) =
-                            self.log_store.get_backlog(&self.own_character, &conv_key, 20)
+                            self.log_store.get_backlog(&self.own_character, &conv_key, 100)
                         {
                             for rec in backlog {
                                 let id = self.alloc_msg_id();
