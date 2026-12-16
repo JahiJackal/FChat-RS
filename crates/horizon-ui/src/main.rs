@@ -8,6 +8,7 @@ mod icons;
 mod media;
 mod media_ui;
 mod modals;
+mod search_modal;
 mod sidebar_list;
 mod theme;
 mod uploader;
