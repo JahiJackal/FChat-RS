@@ -3,6 +3,7 @@
 mod app;
 mod audio;
 mod bbcode_render;
+mod chat_overlays;
 mod fonts;
 mod hover_card;
 mod icons;

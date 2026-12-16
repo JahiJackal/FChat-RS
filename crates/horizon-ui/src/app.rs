@@ -28,7 +28,7 @@ use fchat_core::{
 use fchat_protocol::{
     extract_horizon_name_color, extract_safe_horizon_portrait_url, ApiClient, ChannelMode,
     ChannelRank, CharacterProfile, ClientCommand, EIconIndexData, Gender, MappingList, Status,
-    TypingStatus, DEFAULT_WS_URL,
+    DEFAULT_WS_URL,
 };
 use fchat_storage::{
     default_data_dir, detect_horizon_data_dirs, import_horizon_backup, inspect_horizon_backup,
@@ -3837,6 +3837,18 @@ fn render_chat_view(
             let parser = BBCodeParser::chat().with_disallowed(general.disallowed_tags.clone());
             let find_low = find_query.to_lowercase();
 
+            crate::chat_overlays::track_conversation_switch(
+                ctx,
+                &sess.own_character,
+                &conv_key,
+                conv_kind,
+            );
+            let force_scroll_bottom = crate::chat_overlays::take_scroll_to_bottom(
+                ctx,
+                &sess.own_character,
+                &conv_key,
+            );
+
             let scroll_out = ScrollArea::vertical()
                 .id_salt(format!("msg_scroll:{conv_key}"))
                 .max_height(feed_height)
@@ -3905,116 +3917,45 @@ fn render_chat_view(
                             ui.add(egui::Separator::default().spacing(4.0));
                         }
                     }
+                    if force_scroll_bottom {
+                        ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+                    }
                 });
 
             ui.separator();
 
-            // 3. Floating Typing Indicator Overlay (renders above the chat feed so it never shifts the input)
+            // 3. Floating Overlays (Scroll-to-Bottom Button + DM Typing Indicator)
+            let modal_open =
+                modals.active != ActiveModal::None || modals.media_lightbox_url.is_some();
+            let max_scroll_y =
+                (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
+            let dist_from_bottom = (max_scroll_y - scroll_out.state.offset.y).max(0.0);
+            if crate::chat_overlays::render_scroll_to_bottom_button(
+                ctx,
+                &sess.own_character,
+                &conv_key,
+                scroll_out.inner_rect,
+                dist_from_bottom,
+                modal_open,
+                palette,
+            ) {
+                crate::chat_overlays::request_scroll_to_bottom(
+                    ctx,
+                    &sess.own_character,
+                    &conv_key,
+                    2,
+                );
+            }
             if conv_kind == ConversationKind::Private {
-                let typing_state = sess.active_conversation().typing_status;
-                let is_active = typing_state != TypingStatus::Clear;
-                let fade_id = egui::Id::new(("typing_overlay_fade", &conv_key));
-                let last_label_id = egui::Id::new(("typing_overlay_last_lbl", &conv_key));
-                let fade = ctx.animate_bool_with_time(fade_id, is_active, 0.22);
-
-                if is_active {
-                    let lbl = match typing_state {
-                        TypingStatus::Typing => format!("{conv_name} is typing"),
-                        TypingStatus::Paused => format!("{conv_name} has entered text"),
-                        TypingStatus::Clear => String::new(),
-                    };
-                    ctx.data_mut(|d| d.insert_temp(last_label_id, (lbl, typing_state == TypingStatus::Typing)));
-                }
-
-                if fade > 0.01 {
-                    let (label_text, animate_dots) = ctx
-                        .data(|d| d.get_temp::<(String, bool)>(last_label_id))
-                        .unwrap_or_else(|| (format!("{conv_name} is typing"), true));
-                    let chat_rect = scroll_out.inner_rect;
-                    let slide_y = (1.0 - fade) * 6.0;
-                    let anchor = egui::pos2(chat_rect.min.x + 12.0, chat_rect.max.y - 34.0 + slide_y);
-
-                    let bg_a = (228.0 * fade) as u8;
-                    let border_a = (150.0 * fade) as u8;
-                    let text_a = (240.0 * fade) as u8;
-                    let shadow_a = (115.0 * fade) as u8;
-                    let bg_col = Color32::from_rgba_unmultiplied(
-                        palette.panel_bg.r(),
-                        palette.panel_bg.g(),
-                        palette.panel_bg.b(),
-                        bg_a,
-                    );
-                    let border_col = Color32::from_rgba_unmultiplied(
-                        palette.accent.r(),
-                        palette.accent.g(),
-                        palette.accent.b(),
-                        border_a,
-                    );
-                    let text_col = Color32::from_rgba_unmultiplied(
-                        palette.text_primary.r(),
-                        palette.text_primary.g(),
-                        palette.text_primary.b(),
-                        text_a,
-                    );
-                    let dot_col = Color32::from_rgba_unmultiplied(
-                        palette.accent_hover.r(),
-                        palette.accent_hover.g(),
-                        palette.accent_hover.b(),
-                        text_a,
-                    );
-
-                    egui::Area::new(egui::Id::new(("typing_overlay_area", &conv_key)))
-                        .order(egui::Order::Foreground)
-                        .fixed_pos(anchor)
-                        .interactable(false)
-                        .show(ctx, |ui| {
-                            egui::Frame::new()
-                                .fill(bg_col)
-                                .stroke(Stroke::new(1.0_f32, border_col))
-                                .corner_radius(13.0)
-                                .inner_margin(egui::Margin::symmetric(11, 5))
-                                .shadow(egui::epaint::Shadow {
-                                    offset: [0, 4],
-                                    blur: 14,
-                                    spread: 1,
-                                    color: Color32::from_black_alpha(shadow_a),
-                                })
-                                .show(ui, |ui| {
-                                    ui.horizontal_centered(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        // Animated 3-dot wave when actively typing
-                                        let (dots_rect, _) = ui.allocate_exact_size(
-                                            Vec2::new(22.0, 14.0),
-                                            Sense::empty(),
-                                        );
-                                        let t = ctx.input(|i| i.time) as f32;
-                                        for i in 0..3 {
-                                            let bob = if animate_dots {
-                                                ((t * 6.5 - i as f32 * 0.9).sin().max(0.0)) * 3.5
-                                            } else {
-                                                0.0
-                                            };
-                                            let cx = dots_rect.min.x + 4.0 + i as f32 * 7.0;
-                                            let cy = dots_rect.center().y + 1.5 - bob;
-                                            ui.painter().circle_filled(
-                                                egui::pos2(cx, cy),
-                                                2.4,
-                                                dot_col,
-                                            );
-                                        }
-                                        if animate_dots {
-                                            ctx.request_repaint();
-                                        }
-                                        ui.label(
-                                            RichText::new(label_text)
-                                                .small()
-                                                .italics()
-                                                .color(text_col),
-                                        );
-                                    });
-                                });
-                        });
-                }
+                crate::chat_overlays::render_typing_indicator_overlay(
+                    ctx,
+                    &conv_key,
+                    &conv_name,
+                    sess.active_conversation().typing_status,
+                    scroll_out.inner_rect,
+                    modal_open,
+                    palette,
+                );
             }
             if let Some(info) = sess.active_conversation().info_text.clone() {
                 ui.horizontal(|ui| {
@@ -4035,6 +3976,14 @@ fn render_chat_view(
 
             // 4. BBCode Keyboard Shortcuts, Ctrl+D Color Autocomplete, & Icon Formatting Toolbar
             let text_edit_id = egui::Id::new(format!("chat_input:{conv_key}"));
+            crate::chat_overlays::apply_pending_dm_focus(
+                ctx,
+                &sess.own_character,
+                &conv_key,
+                conv_kind,
+                modal_open,
+                text_edit_id,
+            );
             let mut input_changed = false;
             let mut apply_color_choice: Option<BBCodeColor> = None;
             let mut wrap_tag: Option<(&str, &str)> = None;
