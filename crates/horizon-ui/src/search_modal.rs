@@ -1,9 +1,8 @@
 //! Character Search modal: filterable search categories, search history, and friends-style results.
 
-use crate::bbcode_render::{
-    mark_hovered_character, render_bbcode, BBCodeAction, BBCodeRenderCtx,
-};
+use crate::bbcode_render::{render_bbcode, BBCodeAction, BBCodeRenderCtx};
 use crate::fonts::bold_font_family;
+use crate::hover_card::check_character_hover;
 use crate::media::{add_avatar_image, ImageCache};
 use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
 use crate::theme::{gender_marker, status_glyph, ThemePalette};
@@ -715,9 +714,7 @@ fn render_search_results_view(
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(card_id, card_resp.hovered());
                     });
-                    if card_resp.hovered() {
-                        mark_hovered_character(ui.ctx(), name);
-                    }
+                    check_character_hover(ui, &card_resp, name);
                     if card_resp.clicked() && open_pm_for.is_none() {
                         actions.push(ModalAction::OpenProfile(name.clone()));
                     } else if card_resp.secondary_clicked() {
@@ -873,9 +870,7 @@ fn render_search_results_view(
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(row_id, row_resp.hovered());
                     });
-                    if row_resp.hovered() {
-                        mark_hovered_character(ui.ctx(), name);
-                    }
+                    check_character_hover(ui, &row_resp, name);
                     if row_resp.clicked() && open_pm_for.is_none() {
                         actions.push(ModalAction::OpenProfile(name.clone()));
                     } else if row_resp.secondary_clicked() {

@@ -1,10 +1,13 @@
 use crate::audio;
 use crate::bbcode_render::{
-    clear_hovered_character, extract_urls, get_hovered_character, intercept_bbcode_url_paste,
-    mark_hovered_character, render_bbcode, render_dm_media_embeds, wrap_selection_with_bbcode,
-    BBCodeAction, BBCodeRenderCtx,
+    extract_urls, intercept_bbcode_url_paste, render_bbcode, render_dm_media_embeds,
+    wrap_selection_with_bbcode, BBCodeAction, BBCodeRenderCtx,
 };
 use crate::fonts::{apply_fonts, bold_font_family, discover_system_fonts};
+use crate::hover_card::{
+    check_character_hover, clear_hover_card_overlay, clear_hovered_character,
+    get_hovered_character, render_character_hover_card,
+};
 use crate::icons::{
     header_icon_button, icon_text_button, paint_icon, toolbar_glyph_button, toolbar_icon_button,
     IconKind,
@@ -2051,19 +2054,21 @@ impl eframe::App for HorizonApp {
         }
 
         // Top-left floating Character Hover Preview Card (works over main chat and Character Search)
+        let mut hover_card_shown = false;
         if self.modals.media_lightbox_url.is_none()
             && matches!(
                 self.modals.active,
                 ActiveModal::None | ActiveModal::CharacterSearch
             )
         {
-            if let Some(hovered_name) = get_hovered_character(ctx) {
+            if let Some((hovered_name, source_order)) = get_hovered_character(ctx) {
                 if let Some(TabMode::Connected(sess)) =
                     self.tabs.get(self.active_tab_idx).map(|t| &t.mode)
                 {
-                    crate::hover_card::render_character_hover_card(
+                    render_character_hover_card(
                         ctx,
                         &hovered_name,
+                        source_order,
                         sess,
                         &self.memos,
                         &self.general,
@@ -2071,8 +2076,12 @@ impl eframe::App for HorizonApp {
                         &mut self.images,
                         &mut self.revealed_spoilers,
                     );
+                    hover_card_shown = true;
                 }
             }
+        }
+        if !hover_card_shown {
+            clear_hover_card_overlay(ctx);
         }
 
         // Auto-save general_settings.json immediately whenever any preference changes
@@ -3337,9 +3346,7 @@ fn render_chat_view(
                                                 5.0,
                                                 Sense::click(),
                                             );
-                                            if av.hovered() {
-                                                mark_hovered_character(ui.ctx(), partner);
-                                            }
+                                            check_character_hover(ui, &av, partner);
                                             if av.clicked() {
                                                 actions.push(ModalAction::OpenProfile(partner.clone()));
                                             } else if av.secondary_clicked() {
@@ -3360,9 +3367,7 @@ fn render_chat_view(
                                                     general.colorblind_mode,
                                                     general.show_horizon_name_colors,
                                                 )));
-                                            if name_resp.hovered() {
-                                                mark_hovered_character(ui.ctx(), partner);
-                                            }
+                                            check_character_hover(ui, &name_resp, partner);
                                             if name_resp.clicked() {
                                                 actions.push(ModalAction::OpenProfile(partner.clone()));
                                             } else if name_resp.secondary_clicked() {
@@ -5080,7 +5085,7 @@ fn render_featured_friend_card(
     ui.ctx()
         .data_mut(|d| d.insert_temp(card_id, resp.hovered()));
 
-    attach_user_status_hover(&resp, ch);
+    attach_user_status_hover(ui, &resp, ch);
     resp
 }
 
@@ -5179,14 +5184,16 @@ fn render_user_list_row(
     ui.ctx()
         .data_mut(|d| d.insert_temp(row_id, resp.hovered()));
 
-    attach_user_status_hover(&resp, ch);
+    attach_user_status_hover(ui, &resp, ch);
     resp
 }
 
-fn attach_user_status_hover(resp: &egui::Response, ch: &fchat_protocol::Character) {
-    if resp.hovered() {
-        mark_hovered_character(&resp.ctx, &ch.name);
-    }
+fn attach_user_status_hover(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    ch: &fchat_protocol::Character,
+) {
+    check_character_hover(ui, resp, &ch.name);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5327,9 +5334,7 @@ fn render_chat_message_group(
                                         )
                                         .sense(Sense::click()),
                                     );
-                                    if resp.hovered() {
-                                        mark_hovered_character(ui.ctx(), &msg.sender);
-                                    }
+                                    check_character_hover(ui, &resp, &msg.sender);
                                     if resp.clicked() {
                                         actions.push(ModalAction::OpenProfile(msg.sender.clone()));
                                     } else if resp.secondary_clicked() {
@@ -5378,9 +5383,7 @@ fn render_chat_message_group(
                                             )
                                             .sense(Sense::click()),
                                         );
-                                        if resp.hovered() {
-                                            mark_hovered_character(ui.ctx(), &msg.sender);
-                                        }
+                                        check_character_hover(ui, &resp, &msg.sender);
                                         if resp.clicked() {
                                             actions.push(ModalAction::OpenProfile(
                                                 msg.sender.clone(),
@@ -5481,9 +5484,7 @@ fn render_chat_message_group(
                                         5.0,
                                         Sense::click(),
                                     );
-                                    if resp.hovered() {
-                                        mark_hovered_character(ui.ctx(), &first.sender);
-                                    }
+                                    check_character_hover(ui, &resp, &first.sender);
                                     if resp.clicked() {
                                         actions.push(ModalAction::OpenProfile(first.sender.clone()));
                                     } else if resp.secondary_clicked() {
@@ -5508,9 +5509,7 @@ fn render_chat_message_group(
                                             )
                                             .sense(Sense::click()),
                                         );
-                                        if resp.hovered() {
-                                            mark_hovered_character(ui.ctx(), &first.sender);
-                                        }
+                                        check_character_hover(ui, &resp, &first.sender);
                                         if resp.clicked() {
                                             actions
                                                 .push(ModalAction::OpenProfile(first.sender.clone()));

@@ -1,6 +1,6 @@
 //! Sidebar conversation list cards (Private Messages & Channels) with drag-and-drop reordering.
 
-use crate::bbcode_render::mark_hovered_character;
+use crate::hover_card::check_character_hover_rect;
 use crate::icons::{paint_icon, IconKind};
 use crate::media::{add_avatar_image, ImageCache};
 use crate::theme::ThemePalette;
@@ -681,8 +681,17 @@ pub fn render_pm_card(
         paint_drop_indicator(painter, row_rect, insert_after, palette.accent_hover);
     }
 
-    if row_hovered && !close_resp.hovered() {
-        mark_hovered_character(ui.ctx(), partner);
+    if !drag.is_dragging() {
+        let hover_rect = Rect::from_min_max(
+            row_rect.min,
+            egui::pos2(close_rect.min.x, row_rect.max.y),
+        );
+        check_character_hover_rect(
+            ui,
+            row_hovered && !close_resp.hovered(),
+            hover_rect,
+            partner,
+        );
     }
 
     // Dispatch events (Close button strictly takes precedence over row click; suppress click during drag)

@@ -6,17 +6,92 @@ use crate::bbcode_render::{
 use crate::fonts::bold_font_family;
 use crate::media::{add_avatar_image, ImageCache};
 use crate::theme::{status_glyph, ThemePalette};
-use egui::{Color32, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, Order, Rect, RichText, Sense, Stroke, Vec2};
 use fchat_bbcode::BBCodeParser;
 use fchat_core::ChatSession;
 use fchat_protocol::{Gender, Status};
 use fchat_storage::GeneralSettings;
 use std::collections::{HashMap, HashSet};
 
+const HOVERED_CHAR_KEY: &str = "fchat_rs_hovered_character_card";
+const HOVER_CARD_OVERLAY_KEY: &str = "fchat_rs_hover_card_overlay_state";
+
+#[derive(Clone, Copy)]
+struct HoverCardOverlayState {
+    rect: Rect,
+    source_order: Order,
+}
+
+/// Clear the hovered character for the current frame (called once at start of each frame).
+pub fn clear_hovered_character(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(HOVERED_CHAR_KEY),
+            None::<(String, Order)>,
+        )
+    });
+}
+
+/// Clear the recorded hover-card screen rect when the hover card is not visible.
+pub fn clear_hover_card_overlay(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<HoverCardOverlayState>(egui::Id::new(HOVER_CARD_OVERLAY_KEY)));
+}
+
+/// Check if a character widget is hovered—either normally via `resp.hovered()`, or geometrically
+/// through the top-left hover card if the card is currently covering the pointer (since egui 0.31's
+/// `hit_test` blocks `resp.hovered()` behind any `Area` containing widgets).
+pub fn check_character_hover(ui: &egui::Ui, resp: &egui::Response, name: &str) {
+    check_character_hover_rect(ui, resp.hovered(), resp.rect, name);
+}
+
+/// Same as `check_character_hover` for custom-painted rows with an explicit hover flag & rect.
+pub fn check_character_hover_rect(ui: &egui::Ui, hovered: bool, rect: Rect, name: &str) {
+    if name.is_empty() {
+        return;
+    }
+    let order = ui.layer_id().order;
+    let ctx = ui.ctx();
+    if hovered {
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(HOVERED_CHAR_KEY),
+                Some((name.to_string(), order)),
+            );
+        });
+        return;
+    }
+    if let Some(overlay) =
+        ctx.data(|d| d.get_temp::<HoverCardOverlayState>(egui::Id::new(HOVER_CARD_OVERLAY_KEY)))
+    {
+        if overlay.source_order == order {
+            if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+                if overlay.rect.contains(pos) {
+                    let visible = rect.intersect(ui.clip_rect());
+                    if visible.is_positive() && visible.contains(pos) {
+                        ctx.data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new(HOVERED_CHAR_KEY),
+                                Some((name.to_string(), order)),
+                            );
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Read the character currently hovered this frame along with its layer order (if any).
+pub fn get_hovered_character(ctx: &egui::Context) -> Option<(String, Order)> {
+    ctx.data(|d| d.get_temp::<Option<(String, Order)>>(egui::Id::new(HOVERED_CHAR_KEY)))
+        .flatten()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_character_hover_card(
     ctx: &egui::Context,
     name: &str,
+    source_order: Order,
     sess: &ChatSession,
     memos: &HashMap<String, (u64, String)>,
     general: &GeneralSettings,
@@ -50,7 +125,7 @@ pub fn render_character_hover_card(
 
     // Always render above the UI at top-left, completely ignoring mouse hover & clicks so
     // the underlying hovered name stays hovered and clickable even when covered by this card.
-    egui::Area::new(egui::Id::new("top_left_character_hover_card"))
+    let area_resp = egui::Area::new(egui::Id::new("top_left_character_hover_card"))
         .order(egui::Order::Tooltip)
         .fixed_pos(card_pos)
         .interactable(false)
@@ -197,4 +272,14 @@ pub fn render_character_hover_card(
                     );
                 });
         });
+
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(HOVER_CARD_OVERLAY_KEY),
+            HoverCardOverlayState {
+                rect: area_resp.response.rect,
+                source_order,
+            },
+        );
+    });
 }
