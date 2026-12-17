@@ -117,10 +117,16 @@ pub fn render_friend_modal(
     let modal_w = (screen.width() * 0.62).clamp(480.0, 620.0);
     let modal_h = (screen.height() * 0.72).clamp(380.0, 560.0);
 
-    // Darkened click-outside backdrop on Tooltip layer so it always sits cleanly above ProfileViewer
+    // Darkened click-outside backdrop on Order::Middle (moved to top of Middle, above ProfileViewer,
+    // while still strictly below egui::ComboBox's Order::Foreground popup!)
     let mut close_requested = false;
-    egui::Area::new(egui::Id::new("friend_modal_backdrop"))
-        .order(egui::Order::Tooltip)
+    let backdrop_id = egui::Id::new("friend_modal_backdrop");
+    let dialog_id = egui::Id::new("friend_modal_dialog");
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, backdrop_id));
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, dialog_id));
+
+    egui::Area::new(backdrop_id)
+        .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -136,8 +142,8 @@ pub fn render_friend_modal(
         screen.center().y - modal_h * 0.5,
     );
 
-    egui::Area::new(egui::Id::new("friend_modal_dialog"))
-        .order(egui::Order::Tooltip)
+    egui::Area::new(dialog_id)
+        .order(egui::Order::Middle)
         .fixed_pos(center_pos)
         .show(ctx, |ui| {
             egui::Frame::new()
