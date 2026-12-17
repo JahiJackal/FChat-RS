@@ -15,6 +15,7 @@ mod sidebar_list;
 mod status_modal;
 mod theme;
 mod uploader;
+mod user_list;
 
 use app::HorizonApp;
 
