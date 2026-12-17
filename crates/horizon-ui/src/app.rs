@@ -110,10 +110,11 @@ enum BgResult {
         result: Result<BackupImportReport, String>,
         updated_general: GeneralSettings,
     },
-    FriendActionResult {
+    CharacterFriendsLoaded {
         target_name: String,
-        removed: bool,
-        result: Result<(), String>,
+        target_id: u64,
+        status_msg: Option<String>,
+        result: Result<(fchat_protocol::CharacterFriendsData, Vec<(String, u64)>), String>,
     },
 }
 
@@ -850,33 +851,54 @@ impl HorizonApp {
                         }
                     }
                 }
-                BgResult::FriendActionResult {
+                BgResult::CharacterFriendsLoaded {
                     target_name,
-                    removed,
+                    target_id,
+                    status_msg,
                     result,
                 } => {
-                    let low = target_name.to_lowercase();
+                    if self.modals.friend_modal.target_id == target_id {
+                        self.modals.friend_modal.loading = false;
+                        self.modals.friend_modal.busy = false;
+                    }
                     match result {
-                        Ok(()) => {
-                            if removed {
-                                for tab in &mut self.tabs {
-                                    if let TabMode::Connected(sess) = &mut tab.mode {
-                                        if let Some(ch) = sess.characters.get_mut(&low) {
-                                            ch.is_character_friend = false;
+                        Ok((data, our_chars)) => {
+                            let low = target_name.to_lowercase();
+                            let any_friend = !data.existing.is_empty();
+                            for tab in &mut self.tabs {
+                                if let TabMode::Connected(sess) = &mut tab.mode {
+                                    let is_char_f = data.existing.iter().any(|f| {
+                                        f.source.name.eq_ignore_ascii_case(&sess.own_character)
+                                    });
+                                    if let Some(ch) = sess.characters.get_mut(&low) {
+                                        ch.is_friend = any_friend;
+                                        ch.is_character_friend = is_char_f;
+                                    }
+                                    if is_char_f {
+                                        if !sess
+                                            .character_friend_list
+                                            .iter()
+                                            .any(|f| f.eq_ignore_ascii_case(&target_name))
+                                        {
+                                            sess.character_friend_list.push(target_name.clone());
                                         }
+                                    } else {
                                         sess.character_friend_list
                                             .retain(|f| !f.eq_ignore_ascii_case(&target_name));
                                     }
                                 }
-                                self.modals.profile_friend_status =
-                                    Some((low, format!("Removed {target_name} from friends."), false));
-                            } else {
-                                self.modals.profile_friend_status =
-                                    Some((low, format!("Friend request sent to {target_name}!"), false));
+                            }
+                            if self.modals.friend_modal.target_id == target_id {
+                                self.modals.friend_modal.data = data;
+                                self.modals.friend_modal.our_characters = our_chars;
+                                self.modals.friend_modal.status_msg =
+                                    status_msg.map(|m| (m, false));
                             }
                         }
                         Err(err) => {
-                            self.modals.profile_friend_status = Some((low, err, true));
+                            if self.modals.friend_modal.target_id == target_id {
+                                self.modals.friend_modal.status_msg = Some((err, true));
+                            }
                         }
                     }
                 }
@@ -1087,58 +1109,177 @@ impl HorizonApp {
                         });
                     }
                 }
-                ModalAction::SendFriendRequest {
+                ModalAction::FetchCharacterFriends {
                     target_name,
                     target_id,
                 } => {
-                    let active_char = self
-                        .tabs
-                        .get(self.active_tab_idx)
-                        .and_then(|t| t.connected_character())
-                        .map(String::from);
-                    if let (Some((account, password)), Some(own_char)) =
-                        (self.active_credentials(), active_char)
-                    {
+                    if let Some((account, password)) = self.active_credentials() {
                         let api = self.api.clone();
                         let tx = self.bg_tx.clone();
                         let ctx = self.egui_ctx.clone();
                         self.rt.spawn(async move {
                             let res = api
-                                .send_friend_request(&account, &password, &own_char, target_id)
+                                .get_character_friends(&account, &password, target_id)
                                 .await
                                 .map_err(|e| e.to_string());
-                            let _ = tx.send(BgResult::FriendActionResult {
+                            let _ = tx.send(BgResult::CharacterFriendsLoaded {
                                 target_name,
-                                removed: false,
+                                target_id,
+                                status_msg: None,
                                 result: res,
                             });
                             ctx.request_repaint();
                         });
                     }
                 }
-                ModalAction::RemoveFriend {
+                ModalAction::SendFriendRequestById {
+                    source_name,
+                    source_id,
                     target_name,
                     target_id,
                 } => {
-                    let active_char = self
-                        .tabs
-                        .get(self.active_tab_idx)
-                        .and_then(|t| t.connected_character())
-                        .map(String::from);
-                    if let (Some((account, password)), Some(own_char)) =
-                        (self.active_credentials(), active_char)
-                    {
+                    if let Some((account, password)) = self.active_credentials() {
                         let api = self.api.clone();
                         let tx = self.bg_tx.clone();
                         let ctx = self.egui_ctx.clone();
                         self.rt.spawn(async move {
-                            let res = api
-                                .remove_friend(&account, &password, &own_char, target_id)
+                            let res = match api
+                                .send_friend_request_by_id(&account, &password, source_id, target_id)
                                 .await
-                                .map_err(|e| e.to_string());
-                            let _ = tx.send(BgResult::FriendActionResult {
+                            {
+                                Ok(()) => api
+                                    .get_character_friends(&account, &password, target_id)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = tx.send(BgResult::CharacterFriendsLoaded {
                                 target_name,
-                                removed: true,
+                                target_id,
+                                status_msg: Some(format!("Friend request sent from {source_name}!")),
+                                result: res,
+                            });
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+                ModalAction::RemoveFriendById {
+                    source_name,
+                    source_id,
+                    target_name,
+                    target_id,
+                } => {
+                    if let Some((account, password)) = self.active_credentials() {
+                        let api = self.api.clone();
+                        let tx = self.bg_tx.clone();
+                        let ctx = self.egui_ctx.clone();
+                        self.rt.spawn(async move {
+                            let res = match api
+                                .remove_friend_by_id(&account, &password, source_id, target_id)
+                                .await
+                            {
+                                Ok(()) => api
+                                    .get_character_friends(&account, &password, target_id)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = tx.send(BgResult::CharacterFriendsLoaded {
+                                target_name,
+                                target_id,
+                                status_msg: Some(format!(
+                                    "Removed friendship with {source_name}."
+                                )),
+                                result: res,
+                            });
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+                ModalAction::CancelFriendRequest {
+                    request_id,
+                    target_name,
+                    target_id,
+                } => {
+                    if let Some((account, password)) = self.active_credentials() {
+                        let api = self.api.clone();
+                        let tx = self.bg_tx.clone();
+                        let ctx = self.egui_ctx.clone();
+                        self.rt.spawn(async move {
+                            let res = match api
+                                .cancel_friend_request(&account, &password, request_id)
+                                .await
+                            {
+                                Ok(()) => api
+                                    .get_character_friends(&account, &password, target_id)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = tx.send(BgResult::CharacterFriendsLoaded {
+                                target_name,
+                                target_id,
+                                status_msg: Some("Friend request cancelled.".into()),
+                                result: res,
+                            });
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+                ModalAction::AcceptFriendRequest {
+                    request_id,
+                    target_name,
+                    target_id,
+                } => {
+                    if let Some((account, password)) = self.active_credentials() {
+                        let api = self.api.clone();
+                        let tx = self.bg_tx.clone();
+                        let ctx = self.egui_ctx.clone();
+                        self.rt.spawn(async move {
+                            let res = match api
+                                .accept_friend_request(&account, &password, request_id)
+                                .await
+                            {
+                                Ok(()) => api
+                                    .get_character_friends(&account, &password, target_id)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = tx.send(BgResult::CharacterFriendsLoaded {
+                                target_name,
+                                target_id,
+                                status_msg: Some("Friend request accepted!".into()),
+                                result: res,
+                            });
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+                ModalAction::DenyFriendRequest {
+                    request_id,
+                    target_name,
+                    target_id,
+                } => {
+                    if let Some((account, password)) = self.active_credentials() {
+                        let api = self.api.clone();
+                        let tx = self.bg_tx.clone();
+                        let ctx = self.egui_ctx.clone();
+                        self.rt.spawn(async move {
+                            let res = match api
+                                .deny_friend_request(&account, &password, request_id)
+                                .await
+                            {
+                                Ok(()) => api
+                                    .get_character_friends(&account, &password, target_id)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = tx.send(BgResult::CharacterFriendsLoaded {
+                                target_name,
+                                target_id,
+                                status_msg: Some("Friend request ignored.".into()),
                                 result: res,
                             });
                             ctx.request_repaint();

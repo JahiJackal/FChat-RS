@@ -93,6 +93,8 @@ pub struct ModalStates {
     pub media_lightbox_zoom: Option<f32>,
     /// Inline friend-request status message for the currently open profile: `(target_low, msg, is_error)`.
     pub profile_friend_status: Option<(String, String, bool)>,
+    /// Multi-character Friend Management modal state.
+    pub friend_modal: crate::friend_modal::FriendModalState,
 
     // Log viewer
     pub log_char: String,
@@ -205,8 +207,34 @@ pub enum ModalAction {
         note: String,
     },
     ToggleBookmark { name: String, add: bool },
-    SendFriendRequest { target_name: String, target_id: u64 },
-    RemoveFriend { target_name: String, target_id: u64 },
+    FetchCharacterFriends { target_name: String, target_id: u64 },
+    SendFriendRequestById {
+        source_name: String,
+        source_id: u64,
+        target_name: String,
+        target_id: u64,
+    },
+    RemoveFriendById {
+        source_name: String,
+        source_id: u64,
+        target_name: String,
+        target_id: u64,
+    },
+    CancelFriendRequest {
+        request_id: u64,
+        target_name: String,
+        target_id: u64,
+    },
+    AcceptFriendRequest {
+        request_id: u64,
+        target_name: String,
+        target_id: u64,
+    },
+    DenyFriendRequest {
+        request_id: u64,
+        target_name: String,
+        target_id: u64,
+    },
     SubmitReport { character: String, report_text: String, channel: String, report_user: Option<String> },
     InsertIntoInput(String),
     SaveGeneralSettings,
@@ -251,12 +279,14 @@ pub fn render_modals(
         return actions;
     }
 
-    // Close lightbox first, otherwise close active modal on Escape
+    // Close overlay modals/lightboxes first, otherwise close active modal on Escape
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         if modals.media_lightbox_url.is_some() {
             modals.media_lightbox_url = None;
         } else if modals.gallery_lightbox_idx.is_some() {
             modals.gallery_lightbox_idx = None;
+        } else if modals.friend_modal.open {
+            modals.friend_modal.close();
         } else {
             modals.active = ActiveModal::None;
         }
@@ -927,44 +957,42 @@ fn show_profile_viewer(
                                                         .eq_ignore_ascii_case(&sess.own_character)
                                                     && prof.id > 0
                                                 {
-                                                    let is_char_friend = sess
+                                                    let is_any_friend = sess
                                                         .get_character(&target)
-                                                        .map(|c| c.is_character_friend)
-                                                        .unwrap_or(false);
-                                                    if is_char_friend {
-                                                        if ui
-                                                            .button("✕ Remove Friend")
-                                                            .on_hover_text(format!(
-                                                                "Remove {target} from {}'s friends",
-                                                                sess.own_character
-                                                            ))
-                                                            .clicked()
-                                                        {
-                                                            modals.profile_friend_status = Some((
-                                                                target_low.clone(),
-                                                                "Removing friend...".into(),
-                                                                false,
-                                                            ));
-                                                            actions.push(ModalAction::RemoveFriend {
-                                                                target_name: target.clone(),
-                                                                target_id: prof.id,
-                                                            });
-                                                        }
-                                                    } else if ui
-                                                        .button("➕ Add Friend")
+                                                        .map(|c| {
+                                                            c.is_friend || c.is_character_friend
+                                                        })
+                                                        .unwrap_or(false)
+                                                        || (modals.friend_modal.target_id
+                                                            == prof.id
+                                                            && !modals
+                                                                .friend_modal
+                                                                .data
+                                                                .existing
+                                                                .is_empty());
+                                                    let friend_btn = if is_any_friend {
+                                                        ui.add(
+                                                            egui::Button::new(
+                                                                RichText::new("Friend")
+                                                                    .strong()
+                                                                    .color(Color32::WHITE),
+                                                            )
+                                                            .fill(palette.success),
+                                                        )
                                                         .on_hover_text(format!(
-                                                            "Send friend request to {target} from {}",
-                                                            sess.own_character
+                                                            "Manage friends & requests with {target}"
                                                         ))
-                                                        .clicked()
-                                                    {
-                                                        modals.profile_friend_status = Some((
-                                                            target_low.clone(),
-                                                            "Sending friend request...".into(),
-                                                            false,
-                                                        ));
+                                                    } else {
+                                                        ui.button("+ Friend").on_hover_text(format!(
+                                                            "Add {target} as a friend or manage requests"
+                                                        ))
+                                                    };
+                                                    if friend_btn.clicked() {
+                                                        modals
+                                                            .friend_modal
+                                                            .open_for(target.clone(), prof.id);
                                                         actions.push(
-                                                            ModalAction::SendFriendRequest {
+                                                            ModalAction::FetchCharacterFriends {
                                                                 target_name: target.clone(),
                                                                 target_id: prof.id,
                                                             },
@@ -1487,8 +1515,24 @@ fn show_profile_viewer(
         }
     }
 
+    if modals.friend_modal.open {
+        let own_char = session
+            .as_ref()
+            .map(|s| s.own_character.as_str())
+            .unwrap_or("");
+        crate::friend_modal::render_friend_modal(
+            ctx,
+            &mut modals.friend_modal,
+            own_char,
+            palette,
+            images,
+            actions,
+        );
+    }
+
     if !open {
         modals.gallery_lightbox_idx = None;
+        modals.friend_modal.close();
         modals.active = ActiveModal::None;
     }
 }

@@ -25,6 +25,79 @@ pub enum ApiError {
 }
 
 #[derive(Debug, Clone)]
+pub struct SimpleCharacter {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FriendEntry {
+    pub id: u64,
+    pub source: SimpleCharacter,
+    pub target: SimpleCharacter,
+    pub created_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CharacterFriendsData {
+    pub existing: Vec<FriendEntry>,
+    pub pending: Vec<FriendEntry>,
+    pub incoming: Vec<FriendEntry>,
+}
+
+fn parse_u64_flex(v: Option<&Value>) -> u64 {
+    match v {
+        Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
+        Some(Value::String(s)) => s.parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn parse_i64_flex(v: Option<&Value>) -> Option<i64> {
+    match v {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+fn parse_simple_char(v: Option<&Value>) -> SimpleCharacter {
+    SimpleCharacter {
+        id: parse_u64_flex(v.and_then(|o| o.get("id"))),
+        name: v
+            .and_then(|o| o.get("name"))
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .to_string(),
+    }
+}
+
+fn parse_friend_entries(arr: Option<&Value>) -> Vec<FriendEntry> {
+    arr.and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| FriendEntry {
+                    id: parse_u64_flex(item.get("id")),
+                    source: parse_simple_char(item.get("source")),
+                    target: parse_simple_char(item.get("target")),
+                    created_at: parse_i64_flex(item.get("createdAt"))
+                        .or_else(|| parse_i64_flex(item.get("created_at"))),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_character_friends_json(val: &Value) -> CharacterFriendsData {
+    CharacterFriendsData {
+        existing: parse_friend_entries(val.get("existing")),
+        pending: parse_friend_entries(val.get("pending")),
+        incoming: parse_friend_entries(val.get("incoming")),
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct TicketResult {
     pub ticket: String,
     pub characters: HashMap<String, u64>,
@@ -629,6 +702,123 @@ impl ApiClient {
                 ("target", target_id.to_string()),
                 ("note", note.to_string()),
             ],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Fetch all friendships, pending outgoing requests, and incoming requests between
+    /// the user's account characters and `target_id` (`character-friend-list.php`),
+    /// along with the account's full character list `(name, id)`.
+    pub async fn get_character_friends(
+        &self,
+        account: &str,
+        password: &str,
+        target_id: u64,
+    ) -> Result<(CharacterFriendsData, Vec<(String, u64)>), ApiError> {
+        let ticket = self.get_ticket(account, password, None).await?;
+        let mut our_chars: Vec<(String, u64)> = ticket.characters.into_iter().collect();
+        our_chars.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        let val = self
+            .query_api(
+                account,
+                password,
+                "character-friend-list.php",
+                &[("id", target_id.to_string())],
+            )
+            .await?;
+        Ok((parse_character_friends_json(&val), our_chars))
+    }
+
+    /// Send a friend request from `source_id` (one of the user's characters) to `target_id`
+    /// using F-List's `request-send2.php` endpoint.
+    pub async fn send_friend_request_by_id(
+        &self,
+        account: &str,
+        password: &str,
+        source_id: u64,
+        target_id: u64,
+    ) -> Result<(), ApiError> {
+        self.query_api(
+            account,
+            password,
+            "request-send2.php",
+            &[
+                ("source_id", source_id.to_string()),
+                ("target_id", target_id.to_string()),
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Remove an existing friendship between `source_id` and `target_id` (`friend-remove.php`).
+    pub async fn remove_friend_by_id(
+        &self,
+        account: &str,
+        password: &str,
+        source_id: u64,
+        target_id: u64,
+    ) -> Result<(), ApiError> {
+        self.query_api(
+            account,
+            password,
+            "friend-remove.php",
+            &[
+                ("source_id", source_id.to_string()),
+                ("dest_id", target_id.to_string()),
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Cancel an outgoing pending friend request (`request-cancel.php`).
+    pub async fn cancel_friend_request(
+        &self,
+        account: &str,
+        password: &str,
+        request_id: u64,
+    ) -> Result<(), ApiError> {
+        self.query_api(
+            account,
+            password,
+            "request-cancel.php",
+            &[("request_id", request_id.to_string())],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Accept an incoming friend request (`request-accept.php`).
+    pub async fn accept_friend_request(
+        &self,
+        account: &str,
+        password: &str,
+        request_id: u64,
+    ) -> Result<(), ApiError> {
+        self.query_api(
+            account,
+            password,
+            "request-accept.php",
+            &[("request_id", request_id.to_string())],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Ignore/deny an incoming friend request (`request-deny.php`).
+    pub async fn deny_friend_request(
+        &self,
+        account: &str,
+        password: &str,
+        request_id: u64,
+    ) -> Result<(), ApiError> {
+        self.query_api(
+            account,
+            password,
+            "request-deny.php",
+            &[("request_id", request_id.to_string())],
         )
         .await?;
         Ok(())
