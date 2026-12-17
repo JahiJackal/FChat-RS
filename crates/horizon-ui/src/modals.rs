@@ -318,7 +318,16 @@ pub fn render_modals(
         }
         ActiveModal::StatusSwitcher => {
             if let Some(sess) = session {
-                show_status_switcher(ctx, modals, sess, palette);
+                crate::status_modal::show_status_switcher(
+                    ctx,
+                    modals,
+                    sess,
+                    general,
+                    palette,
+                    images,
+                    revealed_spoilers,
+                    &mut actions,
+                );
             }
         }
         ActiveModal::Settings => {
@@ -1888,82 +1897,6 @@ fn show_ad_launcher(
             });
         });
 
-    if !open {
-        modals.active = ActiveModal::None;
-    }
-}
-
-fn show_status_switcher(
-    ctx: &egui::Context,
-    modals: &mut ModalStates,
-    sess: &mut ChatSession,
-    palette: &ThemePalette,
-) {
-    let mut open = true;
-    show_centered_modal(
-        ctx,
-        "change_status",
-        "Change Status",
-        [480.0, 400.0],
-        palette,
-        &mut open,
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for st in Status::USER_SELECTABLE {
-                    ui.selectable_value(
-                        &mut modals.status_draft,
-                        st,
-                        RichText::new(format!("{} {}", status_glyph(st), st.display_name()))
-                            .color(palette.status_color(st)),
-                    );
-                }
-            });
-            ui.add_space(6.0);
-            ui.label(format!("Status Message ({} / 255 bytes):", modals.status_msg_draft.len()));
-            let st_edit_id = egui::Id::new("status_switcher_bbcode_input");
-            intercept_bbcode_url_paste(ui.ctx(), st_edit_id, &mut modals.status_msg_draft);
-            ui.add(
-                egui::TextEdit::multiline(&mut modals.status_msg_draft)
-                    .id(st_edit_id)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.horizontal(|ui| {
-                if ui.button("Update Status").clicked() && modals.status_msg_draft.len() <= 255 {
-                    sess.own_status = modals.status_draft;
-                    sess.own_status_msg = modals.status_msg_draft.clone();
-                    sess.send_protocol(ClientCommand::Sta {
-                        status: modals.status_draft,
-                        statusmsg: modals.status_msg_draft.clone(),
-                    });
-                    if !modals.status_msg_draft.trim().is_empty()
-                        && !sess.char_settings.status_history.contains(&modals.status_msg_draft)
-                    {
-                        sess.char_settings
-                            .status_history
-                            .insert(0, modals.status_msg_draft.clone());
-                        sess.char_settings.status_history.truncate(20);
-                        sess.save_char_settings();
-                    }
-                    modals.active = ActiveModal::None;
-                }
-                if ui.button("Clear Message").clicked() {
-                    modals.status_msg_draft.clear();
-                }
-            });
-
-            if !sess.char_settings.status_history.is_empty() {
-                ui.separator();
-                ui.label(RichText::new("Recent Status Messages:").small().color(palette.text_muted));
-                ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
-                    for hist in &sess.char_settings.status_history {
-                        if ui.button(hist).clicked() {
-                            modals.status_msg_draft = hist.clone();
-                        }
-                    }
-                });
-            }
-        });
     if !open {
         modals.active = ActiveModal::None;
     }
