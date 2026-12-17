@@ -4,6 +4,29 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] - 2026-12-17
+
+### Added
+- **Horizon-Style Multi-Character Friend Management**:
+  - Profile button now displays **`+ Friend`** when not friends on any character and a green **`Friend`** button when already friends on at least one of your characters.
+  - Clicking opens a dedicated Friend Management modal (`friend_modal.rs`) showing all of your characters who are friends with the user (with avatars, dates, and **Remove**), outgoing pending friend requests (with **Cancel**), incoming friend requests (with **Accept** / **Ignore**), and a character dropdown to send friend requests from additional characters on your account.
+- **Modernized Status Switcher (`status_modal.rs`)**:
+  - Larger centered layout with rounded status pills (`Online`, `Looking`, `Busy`, `Away`, `DND`), full chat-style BBCode formatting icon toolbar & shortcuts (`Ctrl+B/I/U/S/L/R/O/K/N`, `Ctrl+D` color autocomplete, `Ctrl+V` URL wrapping, `Ctrl+Enter` to submit), non-clickable `bytes / 255` counter overlay, and live BBCode preview.
+  - Previous and pinned statuses now render full BBCode in clickable cards with per-entry pin and remove controls.
+- **Floating Scroll-to-Bottom Button & Auto-Focus**:
+  - Added a fading circular `↓` button in the bottom-right corner of the chat feed whenever scrolled up away from the newest message (`chat_overlays.rs`).
+  - Switching into or returning to any DM or group channel now automatically snaps to the most recent message and focuses the chat input box so you can type immediately.
+
+### Changed
+- **Deeper Conversation Backlog**: Increased the binary log backlog loaded when opening a DM or joining a channel from **20 → 100** messages.
+- **Modular UI Refactoring**: Extracted `hover_card.rs`, `chat_overlays.rs`, `status_modal.rs`, `user_list.rs`, and `friend_modal.rs` out of `app.rs` and `modals.rs`.
+
+### Fixed
+- **All Friends Tab Separation**: Separated the Console **All Friends** tab into distinct **CHARACTER FRIENDS**, **OTHER FRIENDS**, and **BOOKMARKS** sections (sorted online-first) instead of mixing bookmarks and friends into `"ALL OTHERS"`.
+- **Top-Left Character Hover Card Blinking**: Kept the hover card fixed at the top-left (no more jumping to the right on tall images) and added geometric hover-through fallback (`check_character_hover`) so covering a hovered name never causes the card to blink or lose hover.
+
+---
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
