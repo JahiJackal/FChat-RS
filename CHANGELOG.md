@@ -4,6 +4,35 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-12-18
+
+### Added
+- **Pure-Rust Spellchecking & Classic Right-Click Text Menus (`spellcheck.rs`)**:
+  - Bundled the LibreOffice `en_US` Hunspell dictionary powered by `spellbook` (zero C dependencies, background-loaded at startup).
+  - Highlights misspelled words in red directly inside chat and status editors while automatically skipping BBCode tags, `[eicon]`/`[icon]`/`[user]`/`[url]`/`[noparse]` bodies, URLs, `/commands`, and acronyms.
+  - Right-clicking any text input opens a classic **Cut / Copy / Paste / Select All** menu with up to 6 ranked spelling suggestions and **`+ Add to dictionary`** (persisted in `general_settings.json`); right-clicking chat/profile text offers **Copy**.
+  - Added an **Enable spellcheck & red underlines in text inputs** toggle in **Settings → Chat & BBCode**.
+- **GitHub Releases Update Checker & Changelog Modal (`updater.rs`)**:
+  - Automatically checks GitHub Releases at startup (and on demand via **Settings → Appearance → Check for Updates Now**), sends an OS notification when a new release is available, displays a green **`⬆ Update vX.Y.Z`** pill in the top bar, and opens a formatted in-app **Changelog** modal with **Open Release Page**, **Remind Me Later**, and **Skip This Version**.
+- **In-Memory PM Status / Sign-In / Sign-Out Events**:
+  - Shows partner sign-ins, sign-outs, and status changes directly inside open DM conversations without ever saving them to disk logs (matching Horizon).
+  - Configurable globally in **Settings → Chat & BBCode** and overridable per DM in **Conversation Settings** (`Default` / `Always` / `Never`).
+
+### Changed
+- **Wider Settings Modal with Left Category Sidebar (`settings_modal.rs`)**:
+  - Redesigned the Settings dialog to be wider (`780–960 × 520–660`) with a dedicated left navigation sidebar (`Appearance`, `Chat & BBCode`, `Notifications & Pings`, `Logging & Idle`, `Image Uploader`) so categories never clip.
+- **Character Search UX Improvements**:
+  - Opening a Profile (or User Menu) from Character Search keeps **Character Search** open behind it and returns you straight to your search results when closed; starting a DM opens the conversation and closes search cleanly.
+  - Removed the redundant top-left hover preview card from the big **Looking for RP** search result cards (kept on compact **Other Statuses** rows).
+
+### Fixed
+- **Real F-List Notifications & Notes Counts (`site_session.rs`)**:
+  - Syncs true site-wide unread Notifications (`NavigationMessages`) and Notes (`NavigationNotecount`) counts via F-List web session login on connect and every 15 minutes (matching Horizon's `NoteChecker`), with right-click **`↻ Refresh F-List counts`** on the sidebar badges.
+- **Unrenderable BBCode Tag Hiding**:
+  - Unaccepted/unrenderable BBCode tags such as `[color=#D6E4EF]Hello[/color]` now hide their tag wrappers and render their inner text cleanly instead of leaking raw markup.
+
+---
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
