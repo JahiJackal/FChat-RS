@@ -239,6 +239,7 @@ pub struct HorizonApp {
 
 impl HorizonApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        crate::spellcheck::init_spellchecker();
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         let data_dir = default_data_dir();
         let settings_store = SettingsStore::new(data_dir.clone());
@@ -2090,7 +2091,7 @@ impl eframe::App for HorizonApp {
                 let (acts, do_logout) = render_chat_view(
                     ctx,
                     sess,
-                    &self.general,
+                    &mut self.general,
                     &palette,
                     &mut self.images,
                     &mut self.uploader,
@@ -2242,7 +2243,7 @@ impl eframe::App for HorizonApp {
 fn render_chat_view(
     ctx: &egui::Context,
     sess: &mut ChatSession,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
     uploader: &mut ImageUploadManager,
@@ -4737,26 +4738,53 @@ fn render_chat_view(
                         .max_height((rem_h - 14.0).max(56.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            let resp = ui.add_sized(
-                                Vec2::new(ui.available_width(), (rem_h - 16.0).max(54.0)),
-                                egui::TextEdit::multiline(sess.active_conversation_mut().entered_text_mut())
-                                    .id(text_edit_id)
-                                    .frame(false)
-                                    .desired_width(f32::INFINITY)
-                                    .hint_text(if conv_kind == ConversationKind::Console {
-                                        "Type a /command (e.g. /join Frontpage, /uptime)..."
-                                    } else if is_sending_ads {
-                                        "Write your Roleplay Ad (LRP)..."
-                                    } else {
-                                        "Type a message or /command..."
-                                    }),
-                            );
+                            let spellcheck_on =
+                                general.spellcheck_enabled && conv_kind != ConversationKind::Console;
+                            let custom_dict_snap = general.custom_dictionary.clone();
+                            let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
+                                let job = crate::spellcheck::build_spellcheck_layout_job(
+                                    ui,
+                                    text,
+                                    wrap_width,
+                                    palette,
+                                    spellcheck_on,
+                                    &custom_dict_snap,
+                                );
+                                ui.fonts(|f| f.layout_job(job))
+                            };
+                            let avail_w = ui.available_width();
+                            let buf = sess.active_conversation_mut().entered_text_mut();
+                            let output = egui::TextEdit::multiline(buf)
+                                .id(text_edit_id)
+                                .frame(false)
+                                .desired_width(avail_w)
+                                .min_size(Vec2::new(avail_w, (rem_h - 16.0).max(54.0)))
+                                .layouter(&mut layouter)
+                                .hint_text(if conv_kind == ConversationKind::Console {
+                                    "Type a /command (e.g. /join Frontpage, /uptime)..."
+                                } else if is_sending_ads {
+                                    "Write your Roleplay Ad (LRP)..."
+                                } else {
+                                    "Type a message or /command..."
+                                })
+                                .show(ui);
 
+                            if crate::spellcheck::attach_text_edit_context_menu(
+                                ctx,
+                                &output,
+                                buf,
+                                spellcheck_on,
+                                &mut general.custom_dictionary,
+                                true,
+                            ) {
+                                input_changed = true;
+                            }
+
+                            let resp = output.response;
                             if resp.changed() {
                                 input_changed = true;
                             }
                             if resp.has_focus() && enter_only {
-                                let buf = sess.active_conversation_mut().entered_text_mut();
                                 if buf.ends_with('\n') {
                                     buf.pop();
                                 }

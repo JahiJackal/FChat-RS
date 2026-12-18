@@ -456,7 +456,18 @@ fn render_nodes(
                 while let Some(raw_part) = parts.next() {
                     let part = raw_part.trim_end_matches('\r');
                     if !part.is_empty() {
-                        ui.label(apply_style(part, style, rctx.palette, rctx.base_font_size));
+                        let lbl_resp = ui.label(apply_style(
+                            part,
+                            style,
+                            rctx.palette,
+                            rctx.base_font_size,
+                        ));
+                        lbl_resp.context_menu(|ui| {
+                            if ui.button("📋 Copy").clicked() {
+                                ui.ctx().copy_text(part.to_string());
+                                ui.close_menu();
+                            }
+                        });
                     }
                     if parts.peek().is_some() {
                         ui.end_row();

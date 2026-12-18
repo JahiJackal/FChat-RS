@@ -2101,6 +2101,7 @@ fn show_settings(
                 }
                 1 => {
                     ui.checkbox(&mut general.enter_send, "Press Enter to send (Shift+Enter for newline)");
+                    ui.checkbox(&mut general.spellcheck_enabled, "Enable spellcheck & red underlines in text inputs");
                     ui.checkbox(&mut general.use_12_hour_time, "Use 12-hour clock");
                     ui.checkbox(&mut general.show_seconds, "Show seconds in timestamps");
                     ui.checkbox(&mut general.event_messages_in_active_tab, "Mirror Console events to active conversation");

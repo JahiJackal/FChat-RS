@@ -259,6 +259,8 @@ pub struct GeneralSettings {
     pub image_uploader: ImageUploaderSettings,
     pub search_history: Vec<SavedSearch>,
     pub pinned_eicons: Vec<String>,
+    pub spellcheck_enabled: bool,
+    pub custom_dictionary: Vec<String>,
 }
 
 impl Default for GeneralSettings {
@@ -304,6 +306,8 @@ impl Default for GeneralSettings {
             image_uploader: ImageUploaderSettings::default(),
             search_history: Vec::new(),
             pinned_eicons: Vec::new(),
+            spellcheck_enabled: true,
+            custom_dictionary: Vec::new(),
         }
     }
 }

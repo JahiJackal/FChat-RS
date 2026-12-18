@@ -27,7 +27,7 @@ pub fn show_status_switcher(
     ctx: &egui::Context,
     modals: &mut ModalStates,
     sess: &mut ChatSession,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
     revealed_spoilers: &mut HashSet<String>,
@@ -467,15 +467,37 @@ pub fn show_status_switcher(
                 );
             }
 
-            // 6. BBCode Multiline Input with Non-Clickable Byte Counter Overlay
+            // 6. BBCode Multiline Input with Spellcheck Highlighting, Right-Click Menu & Byte Counter Overlay
             intercept_bbcode_url_paste(ctx, st_edit_id, &mut modals.status_msg_draft);
-            let te_resp = ui.add(
-                egui::TextEdit::multiline(&mut modals.status_msg_draft)
-                    .id(st_edit_id)
-                    .hint_text("Write your status message (BBCode supported, Ctrl+Enter to update)...")
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY),
+            let spellcheck_on = general.spellcheck_enabled;
+            let custom_dict_snap = general.custom_dictionary.clone();
+            let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
+                let job = crate::spellcheck::build_spellcheck_layout_job(
+                    ui,
+                    text,
+                    wrap_width,
+                    palette,
+                    spellcheck_on,
+                    &custom_dict_snap,
+                );
+                ui.fonts(|f| f.layout_job(job))
+            };
+            let te_output = egui::TextEdit::multiline(&mut modals.status_msg_draft)
+                .id(st_edit_id)
+                .hint_text("Write your status message (BBCode supported, Ctrl+Enter to update)...")
+                .desired_rows(4)
+                .desired_width(f32::INFINITY)
+                .layouter(&mut layouter)
+                .show(ui);
+            crate::spellcheck::attach_text_edit_context_menu(
+                ctx,
+                &te_output,
+                &mut modals.status_msg_draft,
+                spellcheck_on,
+                &mut general.custom_dictionary,
+                true,
             );
+            let te_resp = te_output.response;
             let byte_len = modals.status_msg_draft.len();
             let over_limit = byte_len > 255;
             let counter_col = if over_limit {
