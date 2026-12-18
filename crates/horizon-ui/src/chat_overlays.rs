@@ -6,6 +6,101 @@ use egui::{Color32, Rect, RichText, Sense, Stroke, Vec2};
 use fchat_core::ConversationKind;
 use fchat_protocol::TypingStatus;
 
+#[derive(Clone, Copy)]
+struct SavedScrollAnchor {
+    msg_id: u64,
+    rel_y: f32,
+}
+
+/// Pixel-locked scroll anchoring for chat feeds (like CSS `overflow-anchor: auto`).
+/// When the user is scrolled up reading older messages/ads, compensates `ScrollArea` offset
+/// whenever content above the viewport changes height (e.g. BBCode/eicons finishing layout
+/// or old messages rolling off the ring buffer) so the visible message stays rock-solid in place.
+pub struct ScrollAnchorTracker {
+    key: egui::Id,
+    prev: Option<SavedScrollAnchor>,
+    content_origin_y: f32,
+    anchor_delta: Option<f32>,
+    next_anchor: Option<SavedScrollAnchor>,
+    viewport_top_y: f32,
+}
+
+impl ScrollAnchorTracker {
+    pub fn begin(
+        ctx: &egui::Context,
+        own_character: &str,
+        conv_key: &str,
+        content_origin_y: f32,
+        viewport_top_y: f32,
+    ) -> Self {
+        let key = egui::Id::new(("chat_scroll_anchor", own_character, conv_key));
+        let prev = ctx.data(|d| d.get_temp::<SavedScrollAnchor>(key));
+        Self {
+            key,
+            prev,
+            content_origin_y,
+            anchor_delta: None,
+            next_anchor: None,
+            viewport_top_y,
+        }
+    }
+
+    /// Call around each rendered message group with its first message ID and screen-space top/bottom Y.
+    pub fn observe_group(&mut self, msg_id: u64, top_y: f32, bottom_y: f32) {
+        let rel_y = top_y - self.content_origin_y;
+        if let Some(prev) = self.prev {
+            if prev.msg_id == msg_id {
+                self.anchor_delta = Some(rel_y - prev.rel_y);
+            }
+        }
+        // Pick the first group intersecting or below the top edge of the viewport as next frame's anchor
+        if self.next_anchor.is_none() && bottom_y > self.viewport_top_y + 2.0 {
+            self.next_anchor = Some(SavedScrollAnchor { msg_id, rel_y });
+        }
+    }
+
+    /// Apply any needed scroll compensation and persist next frame's anchor when scrolled up.
+    pub fn finish(
+        self,
+        ctx: &egui::Context,
+        scroll_id: egui::Id,
+        mut state: egui::scroll_area::State,
+        dist_from_bottom: f32,
+        force_scroll_bottom: bool,
+    ) {
+        let scrolled_up = !force_scroll_bottom && dist_from_bottom > 24.0;
+        if !scrolled_up {
+            ctx.data_mut(|d| d.remove::<SavedScrollAnchor>(self.key));
+            return;
+        }
+        if let Some(delta) = self.anchor_delta {
+            if delta.abs() > 0.5 {
+                state.offset.y = (state.offset.y + delta).max(0.0);
+                state.store(ctx, scroll_id);
+                ctx.request_repaint();
+                // Keep anchored to the same message at its new relative Y
+                if let Some(prev) = self.prev {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(
+                            self.key,
+                            SavedScrollAnchor {
+                                msg_id: prev.msg_id,
+                                rel_y: prev.rel_y + delta,
+                            },
+                        )
+                    });
+                    return;
+                }
+            }
+        }
+        if let Some(next) = self.next_anchor {
+            ctx.data_mut(|d| d.insert_temp(self.key, next));
+        } else {
+            ctx.data_mut(|d| d.remove::<SavedScrollAnchor>(self.key));
+        }
+    }
+}
+
 /// Track conversation switches for a tab.
 /// When switching into a DM or channel, schedules scrolling to the most recent message and focusing the chat input.
 pub fn track_conversation_switch(

@@ -4002,12 +4002,33 @@ fn render_chat_view(
                 &conv_key,
             );
 
+            let scroll_reserve = ui.spacing().scroll.bar_width
+                + ui.spacing().scroll.bar_inner_margin
+                + ui.spacing().scroll.bar_outer_margin
+                + 6.0;
+            let feed_inner_w = (ui.available_width() - scroll_reserve).max(200.0);
+            let viewport_top_y = ui.cursor().min.y;
+            let mut anchor_tracker: Option<crate::chat_overlays::ScrollAnchorTracker> = None;
+
             let scroll_out = ScrollArea::vertical()
                 .id_salt(format!("msg_scroll:{conv_key}"))
                 .max_height(feed_height)
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .show(ui, |ui| {
+                    // Strictly lock inner feed width so BBCode/eicons never cause reflow jitter
+                    ui.set_min_width(feed_inner_w);
+                    ui.set_max_width(feed_inner_w);
+
+                    let mut tracker = crate::chat_overlays::ScrollAnchorTracker::begin(
+                        ctx,
+                        &sess.own_character,
+                        &conv_key,
+                        ui.min_rect().min.y,
+                        viewport_top_y,
+                    );
+
                     let mut groups: Vec<Vec<&ChatMessage>> = Vec::new();
                     let can_group_mode =
                         general.layout_mode == ChatLayoutMode::Modern && general.message_grouping;
@@ -4046,6 +4067,7 @@ fn render_chat_view(
                     }
 
                     for group in &groups {
+                        let group_top_y = ui.cursor().min.y;
                         render_chat_message_group(
                             ui,
                             group,
@@ -4061,6 +4083,10 @@ fn render_chat_view(
                             collapsed_embeds,
                             &mut actions,
                         );
+                        let group_bot_y = ui.cursor().min.y;
+                        if let Some(first) = group.first() {
+                            tracker.observe_group(first.id, group_top_y, group_bot_y);
+                        }
 
                         if group
                             .last()
@@ -4073,6 +4099,7 @@ fn render_chat_view(
                     if force_scroll_bottom {
                         ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                     }
+                    anchor_tracker = Some(tracker);
                 });
 
             ui.separator();
@@ -4083,6 +4110,15 @@ fn render_chat_view(
             let max_scroll_y =
                 (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
             let dist_from_bottom = (max_scroll_y - scroll_out.state.offset.y).max(0.0);
+            if let Some(tracker) = anchor_tracker {
+                tracker.finish(
+                    ctx,
+                    scroll_out.id,
+                    scroll_out.state,
+                    dist_from_bottom,
+                    force_scroll_bottom,
+                );
+            }
             if crate::chat_overlays::render_scroll_to_bottom_button(
                 ctx,
                 &sess.own_character,
