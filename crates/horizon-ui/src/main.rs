@@ -12,6 +12,7 @@ mod media;
 mod media_ui;
 mod modals;
 mod search_modal;
+mod settings_modal;
 mod sidebar_list;
 mod spellcheck;
 mod status_modal;
