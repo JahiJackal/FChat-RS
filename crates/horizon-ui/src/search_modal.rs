@@ -714,7 +714,6 @@ fn render_search_results_view(
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(card_id, card_resp.hovered());
                     });
-                    check_character_hover(ui, &card_resp, name);
                     if card_resp.clicked() && open_pm_for.is_none() {
                         actions.push(ModalAction::OpenProfile(name.clone()));
                     } else if card_resp.secondary_clicked() {
