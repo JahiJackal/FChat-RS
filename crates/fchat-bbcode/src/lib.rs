@@ -313,21 +313,12 @@ impl BBCodeParser {
 
                 if let Some(node) = build_text_tag(&tag_name, param, inner_raw) {
                     nodes.push(node);
-                } else {
-                    nodes.push(BBCodeNode::Text(input[open_idx..next_pos].to_string()));
+                } else if !inner_raw.is_empty() {
+                    // Tag could not be rendered (e.g. invalid URL/image param): hide the tags and show inner text
+                    nodes.push(BBCodeNode::Text(inner_raw.to_string()));
                 }
                 pos = next_pos;
                 continue;
-            }
-
-            // Validate parameterized container tags before recursing
-            if tag_name == "color" {
-                let valid_color = param.and_then(|p| BBCodeColor::parse(p.trim()));
-                if valid_color.is_none() {
-                    nodes.push(BBCodeNode::Text(input[open_idx..=close_idx].to_string()));
-                    pos = close_idx + 1;
-                    continue;
-                }
             }
 
             // Container tags
@@ -351,10 +342,16 @@ impl BBCodeParser {
                     title: param.unwrap_or("Details").trim().to_string(),
                     children,
                 },
-                "color" => BBCodeNode::Color {
-                    color: BBCodeColor::parse(param.unwrap_or("").trim()).unwrap(),
-                    children,
-                },
+                "color" => {
+                    if let Some(color) = param.and_then(|p| BBCodeColor::parse(p.trim())) {
+                        BBCodeNode::Color { color, children }
+                    } else {
+                        // Unaccepted color (e.g. hex `#D6E4EF`): hide the BBCode tags and render children plainly
+                        nodes.extend(children);
+                        pos = next_pos;
+                        continue;
+                    }
+                }
                 // Layout alignment tags in Standard mode render their children cleanly
                 "left" | "right" | "center" | "justify" | "indent" => {
                     nodes.extend(children);
@@ -362,7 +359,7 @@ impl BBCodeParser {
                     continue;
                 }
                 _ => {
-                    nodes.push(BBCodeNode::Text(input[open_idx..next_pos].to_string()));
+                    nodes.extend(children);
                     pos = next_pos;
                     continue;
                 }
@@ -825,5 +822,27 @@ mod tests {
         // Short ad should not be truncated at all
         let short = "[eicon]long_eicon_name_one[/eicon][eicon]long_eicon_name_two[/eicon] Hi!";
         assert_eq!(truncate_bbcode_safe(short, 240), None);
+    }
+
+    #[test]
+    fn test_unaccepted_color_and_invalid_tags_hide_markup() {
+        let p = BBCodeParser::chat();
+        // Hex color (not in F-Chat's accepted color list) hides tags and renders children
+        assert_eq!(
+            p.parse("[color=#D6E4EF]Hello[/color]"),
+            vec![BBCodeNode::Text("Hello".into())]
+        );
+        // Nested formatting inside unaccepted color still renders
+        assert_eq!(
+            p.parse("[color=#D6E4EF][b]Hello[/b][/color]"),
+            vec![BBCodeNode::Bold(vec![BBCodeNode::Text("Hello".into())])]
+        );
+        // Empty unaccepted color hides cleanly
+        assert_eq!(p.parse("[color=#D6E4EF][/color]"), Vec::<BBCodeNode>::new());
+        // Unrenderable img param hides markup and keeps inner alt text
+        assert_eq!(
+            BBCodeParser::standard().parse("[img=notanumber]Banner[/img]"),
+            vec![BBCodeNode::Text("Banner".into())]
+        );
     }
 }
