@@ -1058,6 +1058,29 @@ impl ChatSession {
         self.channel_convs.iter().any(|c| c.ad_runner.active)
     }
 
+    /// Push an in-memory-only (never saved to disk logs) status/login/logout event into an open
+    /// PM conversation with `partner`, respecting per-conversation and global default settings.
+    fn push_pm_status_event(&mut self, partner: &str, text: String, general: &GeneralSettings) {
+        let pm_key = partner.to_lowercase();
+        let enabled = self
+            .char_settings
+            .conversation_settings
+            .get(&pm_key)
+            .map(|cs| cs.status_messages.resolve(general.pm_status_messages))
+            .unwrap_or(general.pm_status_messages);
+        if !enabled {
+            return;
+        }
+        if !self.private_convs.iter().any(|c| c.key == pm_key) {
+            return;
+        }
+        let id = self.alloc_msg_id();
+        let msg = ChatMessage::new(id, LogMessageType::Event, "", text, false);
+        if let Some(pm) = self.private_convs.iter_mut().find(|c| c.key == pm_key) {
+            pm.push_message(msg);
+        }
+    }
+
     fn add_console_event(&mut self, text: impl Into<String>, mirror_to_active: bool, general: &GeneralSettings) {
         let text = text.into();
         let id = self.alloc_msg_id();
@@ -1353,8 +1376,12 @@ impl ChatSession {
                         }
                     }
                     self.was_connected = true;
-                } else if is_interesting && general.show_signin_notifications && self.status == ConnectionStatus::Connected {
-                    self.add_console_event(format!("[user]{identity}[/user] has signed in."), false, general);
+                } else if self.status == ConnectionStatus::Connected {
+                    let msg_text = format!("[user]{identity}[/user] has signed in.");
+                    if is_interesting && general.show_signin_notifications {
+                        self.add_console_event(msg_text.clone(), false, general);
+                    }
+                    self.push_pm_status_event(&identity, msg_text, general);
                 }
             }
             ServerCommand::Fln { character } => {
@@ -1372,27 +1399,35 @@ impl ChatSession {
                 if let Some(pm) = self.private_convs.iter_mut().find(|c| c.key == pm_key) {
                     pm.typing_status = TypingStatus::Clear;
                 }
+                let msg_text = format!("[user]{character}[/user] has signed out.");
                 if is_interesting && general.show_signin_notifications {
-                    self.add_console_event(format!("[user]{character}[/user] has signed out."), false, general);
+                    self.add_console_event(msg_text.clone(), false, general);
                 }
+                self.push_pm_status_event(&character, msg_text, general);
             }
             ServerCommand::Sta {
                 status,
                 character,
                 statusmsg,
             } => {
-                if character.eq_ignore_ascii_case(&self.own_character) {
+                let is_self = character.eq_ignore_ascii_case(&self.own_character);
+                if is_self {
                     self.own_status = status;
                     self.own_status_msg = statusmsg.clone();
                 }
-                let (is_interesting, changed_text) = {
+                let (is_interesting, status_changed, changed_text) = {
                     let ch = self.get_or_create_character(&character);
+                    let st_changed = ch.status != status;
                     ch.status = status;
                     ch.previous_status_text = ch.status_text.clone();
                     ch.status_text = statusmsg.clone();
-                    (ch.is_friend || ch.is_bookmarked, ch.has_status_text_changed())
+                    (
+                        ch.is_friend || ch.is_bookmarked,
+                        st_changed,
+                        ch.has_status_text_changed(),
+                    )
                 };
-                if is_interesting && changed_text && general.show_signin_notifications {
+                if !is_self && (status_changed || changed_text) {
                     let detail = if statusmsg.is_empty() {
                         format!("[user]{character}[/user] is now {}.", status.display_name())
                     } else {
@@ -1401,7 +1436,10 @@ impl ChatSession {
                             status.display_name()
                         )
                     };
-                    self.add_console_event(detail, false, general);
+                    if is_interesting && changed_text && general.show_signin_notifications {
+                        self.add_console_event(detail.clone(), false, general);
+                    }
+                    self.push_pm_status_event(&character, detail, general);
                 }
             }
             ServerCommand::Cha { channels } => {

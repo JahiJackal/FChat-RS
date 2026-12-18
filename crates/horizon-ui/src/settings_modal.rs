@@ -416,7 +416,11 @@ fn render_chat_bbcode_tab(
     );
     ui.checkbox(
         &mut general.show_signin_notifications,
-        "Show friend/bookmark sign-in & status updates",
+        "Show friend/bookmark sign-in & status updates on Console",
+    );
+    ui.checkbox(
+        &mut general.pm_status_messages,
+        "Show status, sign-in & sign-out messages in PM conversations (not logged)",
     );
     ui.checkbox(
         &mut general.show_join_messages,

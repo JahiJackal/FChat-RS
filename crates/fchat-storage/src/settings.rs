@@ -98,6 +98,16 @@ pub enum TriState {
     False,
 }
 
+impl TriState {
+    pub fn resolve(self, default_val: bool) -> bool {
+        match self {
+            TriState::Default => default_val,
+            TriState::True => true,
+            TriState::False => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShareXUploaderConfig {
@@ -247,6 +257,7 @@ pub struct GeneralSettings {
     pub log_ads: bool,
     pub event_messages_in_active_tab: bool,
     pub show_signin_notifications: bool,
+    pub pm_status_messages: bool,
     pub show_join_messages: bool,
     pub show_gender_markers: bool,
     pub idle_timer_minutes: u32,
@@ -296,6 +307,7 @@ impl Default for GeneralSettings {
             log_ads: false,
             event_messages_in_active_tab: true,
             show_signin_notifications: true,
+            pm_status_messages: true,
             show_join_messages: false,
             show_gender_markers: false,
             idle_timer_minutes: 0,
@@ -348,6 +360,7 @@ pub struct ConversationSettings {
     pub highlight: TriState,
     pub join_messages: TriState,
     pub log_messages: TriState,
+    pub status_messages: TriState,
     pub default_highlights: bool,
     pub highlight_words: Vec<String>,
     pub highlight_users: Vec<String>,
@@ -362,6 +375,7 @@ impl Default for ConversationSettings {
             highlight: TriState::Default,
             join_messages: TriState::Default,
             log_messages: TriState::Default,
+            status_messages: TriState::Default,
             default_highlights: true,
             highlight_words: Vec::new(),
             highlight_users: Vec::new(),

@@ -3158,7 +3158,7 @@ fn show_conversation_settings(
         ctx,
         "conversation_settings",
         format!("Conversation Settings — {conv_name}"),
-        [500.0, if is_channel { 480.0 } else { 300.0 }],
+        [500.0, if is_channel { 480.0 } else { 360.0 }],
         palette,
         &mut open,
         |ui| {
@@ -3206,6 +3206,39 @@ fn show_conversation_settings(
                     .color(palette.text_muted),
             );
             ui.add_space(6.0);
+
+            if !is_channel {
+                // PM status / sign-in / sign-out inline messages override
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Status / login messages:").strong());
+                    if ui
+                        .selectable_value(&mut cur.status_messages, TriState::Default, "Default")
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    if ui
+                        .selectable_value(&mut cur.status_messages, TriState::True, "Always")
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    if ui
+                        .selectable_value(&mut cur.status_messages, TriState::False, "Never")
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Show status changes, sign-ins, and sign-outs in this DM (never saved to logs).",
+                    )
+                    .small()
+                    .color(palette.text_muted),
+                );
+                ui.add_space(6.0);
+            }
 
             // Notification override
             ui.horizontal(|ui| {
