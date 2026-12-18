@@ -883,6 +883,7 @@ fn render_search_results_view(
     if let Some(target) = open_pm_for {
         let k = sess.ensure_private_conversation(&target);
         sess.select_conversation(&k);
+        modals.return_to_modal = None;
         modals.active = ActiveModal::None;
     }
 }

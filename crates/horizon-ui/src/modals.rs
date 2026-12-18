@@ -51,6 +51,9 @@ pub enum ActiveModal {
 #[derive(Default)]
 pub struct ModalStates {
     pub active: ActiveModal,
+    /// Optional modal to keep rendered underneath and return to when closing ProfileViewer / UserMenu
+    /// (e.g. keeps Character Search open behind a profile opened from search results).
+    pub return_to_modal: Option<ActiveModal>,
 
     // Channel browser
     pub chan_tab_private: bool,
@@ -261,7 +264,7 @@ pub enum ModalAction {
 pub fn render_modals(
     ctx: &egui::Context,
     modals: &mut ModalStates,
-    session: Option<&mut ChatSession>,
+    mut session: Option<&mut ChatSession>,
     general: &mut GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
@@ -289,7 +292,7 @@ pub fn render_modals(
         } else if modals.friend_modal.open {
             modals.friend_modal.close();
         } else {
-            modals.active = ActiveModal::None;
+            modals.active = modals.return_to_modal.take().unwrap_or(ActiveModal::None);
         }
         return actions;
     }
@@ -317,6 +320,28 @@ pub fn render_modals(
             }
         }
         ActiveModal::ProfileViewer => {
+            // If opened from Character Search, keep Character Search rendered cleanly underneath
+            if modals.return_to_modal == Some(ActiveModal::CharacterSearch) {
+                if let Some(sess) = session.as_deref_mut() {
+                    let mut bg_actions = Vec::new();
+                    crate::search_modal::show_character_search(
+                        ctx,
+                        modals,
+                        sess,
+                        general,
+                        mappings,
+                        palette,
+                        images,
+                        revealed_spoilers,
+                        &mut bg_actions,
+                    );
+                    modals.active = ActiveModal::ProfileViewer;
+                }
+                ctx.move_to_top(egui::LayerId::new(
+                    egui::Order::Middle,
+                    egui::Id::new("horizon_profile_modal_layer"),
+                ));
+            }
             show_profile_viewer(
                 ctx,
                 modals,
@@ -402,6 +427,21 @@ pub fn render_modals(
         }
         ActiveModal::UserMenu => {
             if let Some(sess) = session {
+                if modals.return_to_modal == Some(ActiveModal::CharacterSearch) {
+                    let mut bg_actions = Vec::new();
+                    crate::search_modal::show_character_search(
+                        ctx,
+                        modals,
+                        sess,
+                        general,
+                        mappings,
+                        palette,
+                        images,
+                        revealed_spoilers,
+                        &mut bg_actions,
+                    );
+                    modals.active = ActiveModal::UserMenu;
+                }
                 show_user_menu(
                     ctx,
                     modals,
@@ -695,7 +735,7 @@ fn show_profile_viewer(
                     .input(|i| i.pointer.interact_pos())
                     .map(|p| !modal_rect.contains(p))
                     .unwrap_or(false);
-            if clicked_outside && modals.gallery_lightbox_idx.is_none() {
+            if clicked_outside && modals.gallery_lightbox_idx.is_none() && !modals.friend_modal.open {
                 open = false;
             }
 
@@ -918,6 +958,8 @@ fn show_profile_viewer(
                                                     let k = sess.ensure_private_conversation(&target);
                                                     sess.select_conversation(&k);
                                                     modals.gallery_lightbox_idx = None;
+                                                    modals.friend_modal.close();
+                                                    modals.return_to_modal = None;
                                                     modals.active = ActiveModal::None;
                                                 }
                                             }
@@ -1534,7 +1576,7 @@ fn show_profile_viewer(
     if !open {
         modals.gallery_lightbox_idx = None;
         modals.friend_modal.close();
-        modals.active = ActiveModal::None;
+        modals.active = modals.return_to_modal.take().unwrap_or(ActiveModal::None);
     }
 }
 
@@ -2704,6 +2746,7 @@ fn show_user_menu(
                         if ui.add(egui::Button::new("💬 Open Private Message").min_size(btn_size)).clicked() {
                             let key = sess.ensure_private_conversation(&target);
                             sess.select_conversation(&key);
+                            modals.return_to_modal = None;
                             modals.active = ActiveModal::None;
                         }
                         if ui.add(egui::Button::new("📄 View Profile").min_size(btn_size)).clicked() {
@@ -2812,7 +2855,7 @@ fn show_user_menu(
             .map(|p| !area_resp.rect.contains(p))
             .unwrap_or(true);
         if clicked_outside {
-            modals.active = ActiveModal::None;
+            modals.active = modals.return_to_modal.take().unwrap_or(ActiveModal::None);
         }
     }
 }

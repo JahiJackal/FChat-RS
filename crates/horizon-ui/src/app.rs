@@ -644,6 +644,13 @@ impl HorizonApp {
         }
         self.modals.profile_target = name.clone();
         self.modals.profile_tab = 0;
+        if self.modals.active == ActiveModal::CharacterSearch {
+            self.modals.return_to_modal = Some(ActiveModal::CharacterSearch);
+        } else if self.modals.active != ActiveModal::ProfileViewer
+            && self.modals.active != ActiveModal::UserMenu
+        {
+            self.modals.return_to_modal = None;
+        }
         self.modals.active = ActiveModal::ProfileViewer;
         if !self.profiles.contains_key(&name.to_lowercase()) {
             self.fetch_profile(name);
@@ -1038,6 +1045,9 @@ impl HorizonApp {
                         .pointer_interact_pos()
                         .or_else(|| ctx.pointer_latest_pos());
                     self.modals.user_menu_opened_frame = ctx.cumulative_pass_nr();
+                    if self.modals.active == ActiveModal::CharacterSearch {
+                        self.modals.return_to_modal = Some(ActiveModal::CharacterSearch);
+                    }
                     self.modals.active = ActiveModal::UserMenu;
                 }
                 ModalAction::JoinChannel(ch) => {
