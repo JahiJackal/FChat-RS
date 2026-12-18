@@ -16,6 +16,7 @@ mod sidebar_list;
 mod spellcheck;
 mod status_modal;
 mod theme;
+mod updater;
 mod uploader;
 mod user_list;
 

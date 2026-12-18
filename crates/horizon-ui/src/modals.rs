@@ -95,6 +95,8 @@ pub struct ModalStates {
     pub profile_friend_status: Option<(String, String, bool)>,
     /// Multi-character Friend Management modal state.
     pub friend_modal: crate::friend_modal::FriendModalState,
+    /// GitHub Releases update checker state.
+    pub update_checker: crate::updater::UpdateCheckerState,
 
     // Log viewer
     pub log_char: String,
@@ -255,6 +257,7 @@ pub enum ModalAction {
     PickSxcuFile,
     TestImageUploader(Option<String>),
     PickImageToUpload(String),
+    CheckForUpdates,
 }
 
 pub fn render_modals(
@@ -2098,6 +2101,38 @@ fn show_settings(
                     );
                     ui.checkbox(&mut general.animated_eicons, "Animate [eicon] GIFs");
                     ui.checkbox(&mut general.show_gender_markers, "Show gender symbols next to names");
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.checkbox(
+                        &mut general.check_for_updates,
+                        "Check for new versions on GitHub at startup",
+                    );
+                    ui.horizontal(|ui| {
+                        let checking = modals.update_checker.checking;
+                        if ui
+                            .add_enabled(
+                                !checking,
+                                egui::Button::new(if checking {
+                                    "Checking GitHub..."
+                                } else {
+                                    "Check for Updates Now"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            actions.push(ModalAction::CheckForUpdates);
+                        }
+                        if let Some((msg, is_err)) = &modals.update_checker.manual_status {
+                            ui.label(
+                                RichText::new(msg).small().color(if *is_err {
+                                    palette.danger
+                                } else {
+                                    palette.success
+                                }),
+                            );
+                        }
+                    });
                 }
                 1 => {
                     ui.checkbox(&mut general.enter_send, "Press Enter to send (Shift+Enter for newline)");

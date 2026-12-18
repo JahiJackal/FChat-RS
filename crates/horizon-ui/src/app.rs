@@ -116,6 +116,10 @@ enum BgResult {
         status_msg: Option<String>,
         result: Result<(fchat_protocol::CharacterFriendsData, Vec<(String, u64)>), String>,
     },
+    UpdateCheckDone {
+        manual: bool,
+        result: Result<Option<crate::updater::ReleaseInfo>, String>,
+    },
 }
 
 struct LoginForm {
@@ -352,6 +356,9 @@ impl HorizonApp {
         // Pre-fetch F-List mapping list and sync eicon index automatically in background
         app.fetch_mappings();
         app.sync_eicon_index();
+        if app.general.check_for_updates {
+            app.spawn_update_check(false);
+        }
         app
     }
 
@@ -903,11 +910,74 @@ impl HorizonApp {
                         }
                     }
                 }
+                BgResult::UpdateCheckDone { manual, result } => {
+                    self.modals.update_checker.checking = false;
+                    match result {
+                        Ok(Some(rel)) => {
+                            let tag = rel.tag_name.clone();
+                            self.modals.update_checker.available = Some(rel);
+                            let skipped = !manual
+                                && self.general.dismissed_update_version.as_deref()
+                                    == Some(tag.as_str());
+                            if !skipped {
+                                self.modals.update_checker.modal_open = true;
+                                if self.general.desktop_notifications {
+                                    let _ = notify_rust::Notification::new()
+                                        .summary("F-Chat RS Update Available")
+                                        .body(&format!(
+                                            "{tag} is now available on GitHub! Click to view the changelog."
+                                        ))
+                                        .show();
+                                }
+                            }
+                            if manual {
+                                self.modals.update_checker.manual_status =
+                                    Some((format!("Update {tag} available!"), false));
+                            }
+                        }
+                        Ok(None) => {
+                            if manual {
+                                self.modals.update_checker.manual_status = Some((
+                                    format!(
+                                        "You're up to date (v{}).",
+                                        fchat_protocol::CLIENT_VERSION
+                                    ),
+                                    false,
+                                ));
+                            }
+                        }
+                        Err(err) => {
+                            if manual {
+                                self.modals.update_checker.manual_status = Some((err, true));
+                            }
+                        }
+                    }
+                }
             }
         }
         if any {
             ctx.request_repaint();
         }
+    }
+
+    fn spawn_update_check(&mut self, manual: bool) {
+        if self.modals.update_checker.checking {
+            return;
+        }
+        self.modals.update_checker.checking = true;
+        if manual {
+            self.modals.update_checker.manual_status = None;
+        }
+        let tx = self.bg_tx.clone();
+        let ctx = self.egui_ctx.clone();
+        self.rt.spawn(async move {
+            let res = crate::updater::check_latest_github_release().await;
+            let _ = tx.send(BgResult::UpdateCheckDone {
+                manual,
+                result: res,
+            });
+            ctx.request_repaint();
+        });
     }
 
     fn execute_modal_actions(&mut self, ctx: &egui::Context, actions: Vec<ModalAction>) {
@@ -1034,6 +1104,9 @@ impl HorizonApp {
                             ctx.request_repaint();
                         }
                     });
+                }
+                ModalAction::CheckForUpdates => {
+                    self.spawn_update_check(true);
                 }
                 ModalAction::InspectBackup(path) => {
                     self.modals.backup_report = None;
@@ -1745,6 +1818,23 @@ impl eframe::App for HorizonApp {
                         {
                             open_settings_req = true;
                         }
+                        if let Some(rel) = self.modals.update_checker.available.clone() {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(format!("⬆ Update {}", rel.tag_name))
+                                            .small()
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(palette.success),
+                                )
+                                .on_hover_text("View changelog & download new version")
+                                .clicked()
+                            {
+                                self.modals.update_checker.modal_open = true;
+                            }
+                        }
                         if icon_text_button(
                             ui,
                             IconKind::ScrollLogs,
@@ -2196,6 +2286,17 @@ impl eframe::App for HorizonApp {
             if !lightbox_actions.is_empty() {
                 self.execute_modal_actions(ctx, lightbox_actions);
             }
+        }
+
+        // GitHub Release Update & Changelog Modal
+        match crate::updater::render_update_modal(ctx, &mut self.modals.update_checker, &palette) {
+            crate::updater::UpdateModalAction::OpenUrl(url) => {
+                let _ = open::that(url);
+            }
+            crate::updater::UpdateModalAction::SkipVersion(tag) => {
+                self.general.dismissed_update_version = Some(tag);
+            }
+            crate::updater::UpdateModalAction::None => {}
         }
 
         // Top-left floating Character Hover Preview Card (works over main chat and Character Search)

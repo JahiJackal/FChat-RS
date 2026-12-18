@@ -261,6 +261,8 @@ pub struct GeneralSettings {
     pub pinned_eicons: Vec<String>,
     pub spellcheck_enabled: bool,
     pub custom_dictionary: Vec<String>,
+    pub check_for_updates: bool,
+    pub dismissed_update_version: Option<String>,
 }
 
 impl Default for GeneralSettings {
@@ -308,6 +310,8 @@ impl Default for GeneralSettings {
             pinned_eicons: Vec::new(),
             spellcheck_enabled: true,
             custom_dictionary: Vec::new(),
+            check_for_updates: true,
+            dismissed_update_version: None,
         }
     }
 }
