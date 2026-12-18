@@ -1741,7 +1741,8 @@ impl eframe::App for HorizonApp {
                             palette.sidebar_bg
                         };
 
-                        egui::Frame::new()
+                        let mut close_clicked = false;
+                        let frame_resp = egui::Frame::new()
                             .fill(fill)
                             .corner_radius(7.0)
                             .inner_margin(egui::Margin::symmetric(8, 0))
@@ -1783,22 +1784,15 @@ impl eframe::App for HorizonApp {
                                     } else {
                                         palette.text_primary
                                     };
-                                    let resp = ui.add(
+                                    ui.add(
                                         egui::Label::new(
                                             RichText::new(title)
                                                 .family(bold_font_family())
                                                 .size(12.5)
                                                 .color(text_col),
                                         )
-                                        .selectable(false)
-                                        .sense(Sense::click()),
+                                        .selectable(false),
                                     );
-                                    if resp.clicked() {
-                                        self.active_tab_idx = idx;
-                                    }
-                                    if resp.middle_clicked() {
-                                        close_tab_req = Some(idx);
-                                    }
                                     let (close_rect, close_resp) =
                                         ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
                                     if close_resp.hovered() {
@@ -1816,10 +1810,19 @@ impl eframe::App for HorizonApp {
                                         text_col,
                                     );
                                     if close_resp.clicked() {
+                                        close_clicked = true;
                                         close_tab_req = Some(idx);
                                     }
                                 });
-                            });
+                            })
+                            .response
+                            .interact(Sense::click());
+                        if !close_clicked && frame_resp.clicked() {
+                            self.active_tab_idx = idx;
+                        }
+                        if frame_resp.middle_clicked() {
+                            close_tab_req = Some(idx);
+                        }
                     }
 
                     if self.tabs.len() < MAX_TABS {
