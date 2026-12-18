@@ -258,6 +258,7 @@ pub enum ModalAction {
     TestImageUploader(Option<String>),
     PickImageToUpload(String),
     CheckForUpdates,
+    RefreshSiteCounts,
 }
 
 pub fn render_modals(

@@ -120,6 +120,7 @@ enum BgResult {
         manual: bool,
         result: Result<Option<crate::updater::ReleaseInfo>, String>,
     },
+    SiteCountsLoaded(Result<fchat_protocol::SiteNoteCounts, String>),
 }
 
 struct LoginForm {
@@ -230,6 +231,9 @@ pub struct HorizonApp {
     eicon_as_of: i64,
     eicon_syncing: bool,
     eicon_next_sync: Option<Instant>,
+    site_counts_syncing: bool,
+    site_counts_next_sync: Option<Instant>,
+    last_site_counts: Option<fchat_protocol::SiteNoteCounts>,
 
     bg_tx: mpsc::UnboundedSender<BgResult>,
     bg_rx: mpsc::UnboundedReceiver<BgResult>,
@@ -343,6 +347,9 @@ impl HorizonApp {
             eicon_as_of: cached_eicon_as_of,
             eicon_syncing: false,
             eicon_next_sync: None,
+            site_counts_syncing: false,
+            site_counts_next_sync: None,
+            last_site_counts: None,
             bg_tx,
             bg_rx,
             egui_ctx: cc.egui_ctx.clone(),
@@ -511,10 +518,16 @@ impl HorizonApp {
             self.ad_coordinator.clone(),
         );
         session.connect(self.rt.handle(), self.api.clone());
+        if let Some(counts) = self.last_site_counts {
+            session.unread_notifications_count = counts.unread_messages;
+            session.unread_notes_count = counts.unread_notes;
+        }
         tab.mode = TabMode::Connected(Box::new(session));
         // Fetch own profile immediately to apply any Horizon/Rising Portrait override
         self.auto_fetched_profiles.insert(own_char.to_lowercase());
         self.fetch_profile(own_char);
+        // Fetch real site-wide Notifications & Notes counts from F-List (matching Horizon's NoteChecker)
+        self.sync_site_counts();
     }
 
     fn fetch_mappings(&mut self) {
@@ -953,11 +966,44 @@ impl HorizonApp {
                         }
                     }
                 }
+                BgResult::SiteCountsLoaded(res) => {
+                    self.site_counts_syncing = false;
+                    // Refresh every 15 minutes (matching Horizon's NoteChecker CHECK_FREQUENCY)
+                    self.site_counts_next_sync = Some(Instant::now() + Duration::from_secs(15 * 60));
+                    if let Ok(counts) = res {
+                        self.last_site_counts = Some(counts);
+                        for tab in &mut self.tabs {
+                            if let TabMode::Connected(sess) = &mut tab.mode {
+                                sess.unread_notifications_count = counts.unread_messages;
+                                sess.unread_notes_count = counts.unread_notes;
+                            }
+                        }
+                    }
+                }
             }
         }
         if any {
             ctx.request_repaint();
         }
+    }
+
+    fn sync_site_counts(&mut self) {
+        if self.site_counts_syncing {
+            return;
+        }
+        let Some((account, password)) = self.active_credentials() else {
+            return;
+        };
+        self.site_counts_syncing = true;
+        let tx = self.bg_tx.clone();
+        let ctx = self.egui_ctx.clone();
+        self.rt.spawn(async move {
+            let res = fchat_protocol::fetch_site_note_counts(&account, &password)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BgResult::SiteCountsLoaded(res));
+            ctx.request_repaint();
+        });
     }
 
     fn spawn_update_check(&mut self, manual: bool) {
@@ -1107,6 +1153,9 @@ impl HorizonApp {
                 }
                 ModalAction::CheckForUpdates => {
                     self.spawn_update_check(true);
+                }
+                ModalAction::RefreshSiteCounts => {
+                    self.sync_site_counts();
                 }
                 ModalAction::InspectBackup(path) => {
                     self.modals.backup_report = None;
@@ -1614,6 +1663,13 @@ impl eframe::App for HorizonApp {
             if let Some(next) = self.eicon_next_sync {
                 if Instant::now() >= next {
                     self.sync_eicon_index();
+                }
+            }
+        }
+        if !self.site_counts_syncing {
+            if let Some(next) = self.site_counts_next_sync {
+                if Instant::now() >= next {
+                    self.sync_site_counts();
                 }
             }
         }
@@ -2655,6 +2711,12 @@ fn render_chat_view(
                         }
                         actions.push(ModalAction::OpenUrl((*url).to_string()));
                     }
+                    resp.context_menu(|ui| {
+                        if ui.button("↻ Refresh F-List counts").clicked() {
+                            actions.push(ModalAction::RefreshSiteCounts);
+                            ui.close_menu();
+                        }
+                    });
                 }
             });
 
