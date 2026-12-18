@@ -3,6 +3,7 @@ use crate::bbcode_render::{
     extract_urls, intercept_bbcode_url_paste, render_bbcode, render_dm_media_embeds,
     wrap_selection_with_bbcode, BBCodeAction, BBCodeRenderCtx,
 };
+use crate::char_select::{render_character_select, CharSelectAction, CharacterSelectState};
 use crate::fonts::{apply_fonts, bold_font_family, discover_system_fonts};
 use crate::hover_card::{
     check_character_hover, clear_hover_card_overlay, clear_hovered_character,
@@ -130,17 +131,6 @@ struct LoginForm {
     save_login: bool,
     auto_login: bool,
     logging_in: bool,
-    error: Option<String>,
-}
-
-struct CharacterSelectState {
-    account: String,
-    password: String,
-    host: String,
-    characters: Vec<(String, u64)>,
-    default_character: Option<String>,
-    filter: String,
-    selected: Option<String>,
     error: Option<String>,
 }
 
@@ -2036,209 +2026,20 @@ impl eframe::App for HorizonApp {
         } else if is_char_select {
             egui::CentralPanel::default().show(ctx, |ui| {
                 if let TabMode::CharacterSelect(sel) = &mut self.tabs[active_idx].mode {
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        ui.heading(format!(
-                            "Select Character — {} ({})",
-                            sel.account,
-                            sel.characters.len()
-                        ));
-                        ui.add_space(12.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut sel.filter)
-                                .hint_text("Filter characters...")
-                                .desired_width(240.0),
-                        );
-                        if let Some(chosen) = &sel.selected {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(format!("Connect as {chosen}"))
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(palette.accent),
-                                )
-                                .clicked()
-                            {
-                                connect_char = Some(chosen.clone());
-                            }
-                        }
-                        if ui.button("📜 Logs").clicked() {
+                    match render_character_select(
+                        ui,
+                        sel,
+                        &mut self.general,
+                        &self.settings_store,
+                        &palette,
+                        &mut self.images,
+                    ) {
+                        CharSelectAction::Connect(name) => connect_char = Some(name),
+                        CharSelectAction::OpenLogs => {
                             self.modals.active = ActiveModal::LogViewer;
                         }
-                    });
-                    if let Some(err) = &sel.error {
-                        ui.colored_label(palette.danger, err);
+                        CharSelectAction::None => {}
                     }
-                    ui.add_space(4.0);
-                    ui.separator();
-                    ui.add_space(6.0);
-
-                    // Order: Default first -> Pinned -> Alphabetical
-                    let flt = sel.filter.to_lowercase();
-                    let mut ordered = sel.characters.clone();
-                    ordered.retain(|(n, _)| flt.is_empty() || n.to_lowercase().contains(&flt));
-                    ordered.sort_by(|(a, _), (b, _)| {
-                        let a_def = sel.default_character.as_deref() == Some(a.as_str());
-                        let b_def = sel.default_character.as_deref() == Some(b.as_str());
-                        let a_pin = self.general.pinned_characters.iter().any(|p| p == a);
-                        let b_pin = self.general.pinned_characters.iter().any(|p| p == b);
-                        b_def
-                            .cmp(&a_def)
-                            .then_with(|| b_pin.cmp(&a_pin))
-                            .then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
-                    });
-
-                    let card_outer_w = 114.0_f32;
-                    let card_outer_h = 118.0_f32;
-                    let gap = 8.0_f32;
-                    let avail_w = (ui.available_width() - 18.0).max(card_outer_w);
-                    let cols = (((avail_w + gap) / (card_outer_w + gap)).floor() as usize).max(1);
-
-                    ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = Vec2::splat(gap);
-                            for row in ordered.chunks(cols) {
-                                ui.horizontal(|ui| {
-                                    for (name, _) in row {
-                                        let is_selected =
-                                            sel.selected.as_deref() == Some(name.as_str());
-                                        let is_def = sel.default_character.as_deref()
-                                            == Some(name.as_str());
-                                        let is_pin = self
-                                            .general
-                                            .pinned_characters
-                                            .iter()
-                                            .any(|p| p == name);
-
-                                        let card_id = ui.make_persistent_id(("char_sel_card", name));
-                                        let was_hov = ui
-                                            .ctx()
-                                            .data(|d| d.get_temp::<bool>(card_id).unwrap_or(false));
-                                        let card_fill = if is_selected {
-                                            palette.accent
-                                        } else if was_hov {
-                                            palette.sidebar_bg
-                                        } else {
-                                            palette.panel_bg
-                                        };
-                                        let card_stroke = if is_selected {
-                                            Stroke::new(1.5_f32, Color32::WHITE)
-                                        } else if was_hov {
-                                            Stroke::new(1.5_f32, palette.accent_hover)
-                                        } else {
-                                            Stroke::new(1.0_f32, palette.border)
-                                        };
-                                        let resp = ui
-                                            .allocate_ui_with_layout(
-                                                Vec2::new(card_outer_w, card_outer_h),
-                                                egui::Layout::top_down(egui::Align::Center),
-                                                |ui| {
-                                                    egui::Frame::new()
-                                                        .fill(card_fill)
-                                                        .stroke(card_stroke)
-                                                        .corner_radius(6.0)
-                                                        .inner_margin(egui::Margin::same(6))
-                                                        .show(ui, |ui| {
-                                                            ui.set_min_size(Vec2::new(
-                                                                card_outer_w - 14.0,
-                                                                card_outer_h - 14.0,
-                                                            ));
-                                                            ui.set_max_size(Vec2::new(
-                                                                card_outer_w - 14.0,
-                                                                card_outer_h - 14.0,
-                                                            ));
-                                                            ui.vertical_centered(|ui| {
-                                                                if let Some((tex, sz)) = self
-                                                                    .images
-                                                                    .get_or_load_avatar(
-                                                                        ui.ctx(),
-                                                                        name,
-                                                                    )
-                                                                {
-                                                                    add_avatar_image(
-                                                                        ui,
-                                                                        &tex,
-                                                                        sz,
-                                                                        64.0,
-                                                                        6.0,
-                                                                        Sense::empty(),
-                                                                    );
-                                                                } else {
-                                                                    ui.allocate_space(Vec2::splat(
-                                                                        64.0,
-                                                                    ));
-                                                                }
-                                                                ui.add_space(4.0);
-                                                                let prefix = if is_def {
-                                                                    "★ "
-                                                                } else if is_pin {
-                                                                    "📌 "
-                                                                } else {
-                                                                    ""
-                                                                };
-                                                                ui.add(
-                                                                    egui::Label::new(
-                                                                        RichText::new(format!(
-                                                                            "{prefix}{name}"
-                                                                        ))
-                                                                        .small()
-                                                                        .strong()
-                                                                        .color(if is_selected {
-                                                                            Color32::WHITE
-                                                                        } else {
-                                                                            palette.text_primary
-                                                                        }),
-                                                                    )
-                                                                    .wrap(),
-                                                                );
-                                                            });
-                                                        });
-                                                },
-                                            )
-                                            .response
-                                            .interact(Sense::click())
-                                            .on_hover_text(format!(
-                                                "{name}\nDouble-click to connect • Right-click to pin"
-                                            ));
-                                        ui.ctx().data_mut(|d| {
-                                            d.insert_temp(card_id, resp.hovered());
-                                        });
-
-                                        if resp.clicked() {
-                                            sel.selected = Some(name.clone());
-                                        }
-                                        if resp.double_clicked() {
-                                            connect_char = Some(name.clone());
-                                        }
-                                        resp.context_menu(|ui| {
-                                            if ui
-                                                .button(if is_pin {
-                                                    "Unpin Character"
-                                                } else {
-                                                    "Pin Character"
-                                                })
-                                                .clicked()
-                                            {
-                                                if is_pin {
-                                                    self.general
-                                                        .pinned_characters
-                                                        .retain(|p| p != name);
-                                                } else {
-                                                    self.general
-                                                        .pinned_characters
-                                                        .push(name.clone());
-                                                }
-                                                self.settings_store.save_general(&self.general);
-                                                ui.close_menu();
-                                            }
-                                        });
-                                    }
-                                });
-                            }
-                        });
                 }
             });
         } else {
