@@ -1371,15 +1371,17 @@ fn show_profile_viewer(
                                 "Kinks ({})",
                                 prof.kinks.len() + prof.custom_kinks.len()
                             ));
-                            ui.add_space(8.0);
-                            let toggle_label = if modals.expand_all_kinks {
-                                "▲ Collapse All Kinks"
-                            } else {
-                                "▼ Expand All Kinks"
-                            };
-                            if ui.button(toggle_label).clicked() {
-                                modals.expand_all_kinks = !modals.expand_all_kinks;
-                                modals.expanded_kinks.clear();
+                            if !prof.custom_kinks.is_empty() {
+                                ui.add_space(8.0);
+                                let toggle_label = if modals.expand_all_kinks {
+                                    "▲ Collapse Custom Kinks"
+                                } else {
+                                    "▼ Expand Custom Kinks"
+                                };
+                                if ui.button(toggle_label).clicked() {
+                                    modals.expand_all_kinks = !modals.expand_all_kinks;
+                                    modals.expanded_kinks.retain(|k| !k.contains(":c:"));
+                                }
                             }
                         });
                         ui.add_space(6.0);
@@ -1462,7 +1464,7 @@ fn show_profile_viewer(
                                                 &name,
                                                 &desc,
                                                 false,
-                                                modals.expand_all_kinks,
+                                                false,
                                                 &mut modals.expanded_kinks,
                                                 palette,
                                             );
@@ -2827,6 +2829,7 @@ fn render_kink_card(
                         .strong()
                         .color(name_col),
                 )
+                .selectable(false)
                 .wrap(),
             );
             if is_expanded && has_desc {
@@ -2841,6 +2844,17 @@ fn render_kink_card(
         })
         .response
         .interact(egui::Sense::click());
+
+    if !is_expanded && has_desc {
+        resp.clone().on_hover_ui(|ui| {
+            ui.set_max_width(360.0);
+            ui.label(RichText::new(name).strong().color(name_col));
+            ui.separator();
+            ui.add(
+                egui::Label::new(RichText::new(desc).color(palette.text_primary)).wrap(),
+            );
+        });
+    }
 
     if has_desc && resp.clicked() {
         if toggled_set.contains(key) {
