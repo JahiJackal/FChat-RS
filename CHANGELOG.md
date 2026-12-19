@@ -4,6 +4,28 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.1] - 2026-12-19
+
+### Added
+- **BBCode-Preserving Text & EIcon Selection (`bbcode_select.rs`)**:
+  - Drag across formatted text, colors, links, user tags, and `[eicon]`s to highlight them together in real time.
+  - Press `Ctrl+C` or right-click (**Copy Selection (BBCode)** / **Copy Full BBCode**) to copy the exact BBCode needed to reproduce the same formatting and eicons when pasted back into chat.
+- **Right-Click EIcon Pinning**:
+  - Right-clicking any `[eicon]` in chat, profiles, statuses, search results, or logs now offers **`📌 Pin :<name>:`** / **`📌 Unpin :<name>:`** alongside **`📋 Copy [eicon]<name>[/eicon]`**.
+- **Full BBCode Log Viewer (`log_viewer_modal.rs`)**:
+  - Logs now render full chat-style BBCode (avatars, gender-colored sender names, `[AD]`/`[WARN]`/`[ROLL]`/`[ACTION]` tags, date dividers, eicons, links, spoilers, collapse cards, BBCode selection/copy, and eicon pinning) with viewport-prioritized media loading.
+
+### Changed
+- **Noticeable BBCode Dropdown (`[collapse]`) Cards**:
+  - `[collapse=Title]` blocks now render as distinct full-width rounded cards with a shaded clickable header strip, accent `▸`/`▾` chevron, accent border when open, hairline divider, and padded interior body.
+
+### Fixed
+- **Eliminated 1-Frame Scroll Jumps on Ad Channels**:
+  - `ScrollAnchorTracker` now uses same-frame `ctx.request_discard` compensation so height shifts above the viewport never flash a jumped frame before snapping back.
+  - Reserved fixed `40×40` loading placeholders for `[icon]` tags and `36×36` / `32×32` placeholders for message sender avatars so loading images never cause line reflow or height jumps.
+
+---
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
