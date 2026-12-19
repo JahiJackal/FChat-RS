@@ -21,6 +21,10 @@ const MAX_GALLERY_DIM: u32 = 2048;
 const MAX_RAM_TEXTURES: usize = 2400;
 const EVICT_BATCH: usize = 128;
 const MAX_CONCURRENT_FETCHES: usize = 8;
+/// Default fetch priority for non-feed UI (tabs, sidebar, profiles, hover cards).
+/// Visible chat messages use `100_000 + group_idx` (newest visible first),
+/// while off-screen chat messages use `group_idx` (newest to oldest).
+const DEFAULT_FETCH_PRIORITY: u32 = 50_000;
 
 /// Revalidate cached F-List avatars in the background after 12 hours (using ETag / Last-Modified).
 const AVATAR_REVALIDATE_AGE: Duration = Duration::from_secs(12 * 60 * 60);
@@ -179,6 +183,8 @@ pub struct ImageCache {
     rx: mpsc::UnboundedReceiver<LoadResult>,
     loaded: HashMap<String, CachedTexture>,
     in_flight: HashSet<String>,
+    pending_fetches: HashMap<String, u32>,
+    current_fetch_priority: u32,
     failed_until: HashMap<String, Instant>,
     portrait_overrides: HashMap<String, String>,
     name_color_overrides: HashMap<String, CharacterColor>,
@@ -219,6 +225,8 @@ impl ImageCache {
             rx,
             loaded: HashMap::new(),
             in_flight: HashSet::new(),
+            pending_fetches: HashMap::new(),
+            current_fetch_priority: DEFAULT_FETCH_PRIORITY,
             failed_until: HashMap::new(),
             portrait_overrides,
             name_color_overrides,
@@ -234,6 +242,17 @@ impl ImageCache {
 
     pub fn set_show_horizon_name_colors(&mut self, enabled: bool) {
         self.show_horizon_name_colors = enabled;
+    }
+
+    /// Set the fetch priority for subsequent `get_or_load*` calls during this frame.
+    /// Higher values are dispatched before lower values.
+    pub fn set_fetch_priority(&mut self, priority: u32) {
+        self.current_fetch_priority = priority;
+    }
+
+    /// Reset fetch priority back to the default used for non-feed UI elements.
+    pub fn reset_fetch_priority(&mut self) {
+        self.current_fetch_priority = DEFAULT_FETCH_PRIORITY;
     }
 
     /// Update (or clear) a character's Horizon/Rising custom portrait URL and persist to disk.
@@ -311,8 +330,12 @@ impl ImageCache {
     /// Poll finished media loads/revalidations and upload them as egui textures.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.current_frame = self.current_frame.wrapping_add(1);
+        // Refresh pending fetch priorities each frame so scrolled/closed channels never hog slots.
+        self.pending_fetches.clear();
+        self.current_fetch_priority = DEFAULT_FETCH_PRIORITY;
         let frame = self.current_frame;
         let mut uploaded = false;
+        let mut slot_freed = false;
         while let Ok(res) = self.rx.try_recv() {
             match res {
                 LoadResult::Ok {
@@ -323,11 +346,11 @@ impl ImageCache {
                     still_revalidating,
                 } => {
                     if !still_revalidating {
-                        self.in_flight.remove(&url);
+                        slot_freed |= self.in_flight.remove(&url);
                     }
                     self.failed_until.remove(&url);
                     if frames.is_empty() {
-                        self.in_flight.remove(&url);
+                        slot_freed |= self.in_flight.remove(&url);
                         self.failed_until
                             .insert(url, Instant::now() + STATIC_RETRY_COOLDOWN);
                         continue;
@@ -355,16 +378,18 @@ impl ImageCache {
                     uploaded = true;
                 }
                 LoadResult::RevalidateDone { url } => {
-                    self.in_flight.remove(&url);
+                    slot_freed |= self.in_flight.remove(&url);
                 }
                 LoadResult::NotMedia { url, retry_after } => {
-                    self.in_flight.remove(&url);
+                    slot_freed |= self.in_flight.remove(&url);
                     self.failed_until.insert(url, Instant::now() + retry_after);
                 }
             }
         }
         if uploaded {
             self.evict_lru_if_needed();
+        }
+        if uploaded || slot_freed {
             ctx.request_repaint();
         }
     }
@@ -425,41 +450,72 @@ impl ImageCache {
             return MediaStatus::Loading;
         }
 
-        self.in_flight.insert(url.to_string());
-        let url_owned = url.to_string();
-        let http = self.http.clone();
-        let sem = self.fetch_sem.clone();
-        let tx = self.tx.clone();
-        let ctx_clone = ctx.clone();
-        let disk_target = disk_cache_target(&self.cache_dir, url);
-
-        self.rt.spawn(async move {
-            if let Some(target) = disk_target {
-                load_with_disk_cache(&http, &sem, &url_owned, target, &tx, &ctx_clone).await;
-            } else {
-                let _permit = sem.acquire_owned().await;
-                match fetch_and_decode_media(&http, &url_owned).await {
-                    Ok((frames, size, is_video)) if !frames.is_empty() => {
-                        let _ = tx.send(LoadResult::Ok {
-                            url: url_owned,
-                            frames,
-                            size,
-                            is_video,
-                            still_revalidating: false,
-                        });
-                    }
-                    _ => {
-                        let _ = tx.send(LoadResult::NotMedia {
-                            url: url_owned,
-                            retry_after: EXTERNAL_RETRY_COOLDOWN,
-                        });
-                    }
+        // Queue with the highest priority requested this frame; dispatched at end of frame
+        // so newest visible messages are always fetched before older/off-screen ones.
+        let prio = self.current_fetch_priority;
+        self.pending_fetches
+            .entry(url.to_string())
+            .and_modify(|p| {
+                if prio > *p {
+                    *p = prio;
                 }
-                ctx_clone.request_repaint();
-            }
-        });
+            })
+            .or_insert(prio);
         MediaStatus::Loading
     }
+
+    /// Spawn background fetches for queued URLs in descending priority order up to `MAX_CONCURRENT_FETCHES`.
+    pub fn dispatch_pending_fetches(&mut self, ctx: &egui::Context) {
+        while self.in_flight.len() < MAX_CONCURRENT_FETCHES {
+            let Some(url_owned) = pop_highest_priority_pending(&mut self.pending_fetches) else {
+                break;
+            };
+            if self.loaded.contains_key(&url_owned) || !self.in_flight.insert(url_owned.clone()) {
+                continue;
+            }
+            let http = self.http.clone();
+            let sem = self.fetch_sem.clone();
+            let tx = self.tx.clone();
+            let ctx_clone = ctx.clone();
+            let disk_target = disk_cache_target(&self.cache_dir, &url_owned);
+
+            self.rt.spawn(async move {
+                if let Some(target) = disk_target {
+                    load_with_disk_cache(&http, &sem, &url_owned, target, &tx, &ctx_clone).await;
+                } else {
+                    let _permit = sem.acquire_owned().await;
+                    match fetch_and_decode_media(&http, &url_owned).await {
+                        Ok((frames, size, is_video)) if !frames.is_empty() => {
+                            let _ = tx.send(LoadResult::Ok {
+                                url: url_owned,
+                                frames,
+                                size,
+                                is_video,
+                                still_revalidating: false,
+                            });
+                        }
+                        _ => {
+                            let _ = tx.send(LoadResult::NotMedia {
+                                url: url_owned,
+                                retry_after: EXTERNAL_RETRY_COOLDOWN,
+                            });
+                        }
+                    }
+                    ctx_clone.request_repaint();
+                }
+            });
+        }
+    }
+}
+
+/// Remove and return the URL with the highest fetch priority (breaking ties deterministically).
+fn pop_highest_priority_pending(pending: &mut HashMap<String, u32>) -> Option<String> {
+    let best_key = pending
+        .iter()
+        .max_by(|(ka, pa), (kb, pb)| pa.cmp(pb).then_with(|| ka.cmp(kb)))
+        .map(|(k, _)| k.clone())?;
+    pending.remove(&best_key);
+    Some(best_key)
 }
 
 #[derive(Debug, Clone)]
@@ -1213,5 +1269,30 @@ mod tests {
         assert_eq!(remaining.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fetch_priority_orders_newest_visible_first() {
+        let mut pending = HashMap::new();
+        pending.insert("oldest_offscreen".to_string(), 0);
+        pending.insert("newer_offscreen".to_string(), 42);
+        pending.insert("sidebar_avatar".to_string(), DEFAULT_FETCH_PRIORITY);
+        pending.insert("older_visible".to_string(), 100_090);
+        pending.insert("newest_visible".to_string(), 100_099);
+
+        let mut order = Vec::new();
+        while let Some(url) = pop_highest_priority_pending(&mut pending) {
+            order.push(url);
+        }
+        assert_eq!(
+            order,
+            vec![
+                "newest_visible",
+                "older_visible",
+                "sidebar_avatar",
+                "newer_offscreen",
+                "oldest_offscreen",
+            ]
+        );
     }
 }

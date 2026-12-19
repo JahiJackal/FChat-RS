@@ -2200,6 +2200,9 @@ impl eframe::App for HorizonApp {
             clear_hover_card_overlay(ctx);
         }
 
+        // Dispatch queued media fetches in descending priority order (newest visible messages first)
+        self.images.dispatch_pending_fetches(ctx);
+
         // Auto-save general_settings.json immediately whenever any preference changes
         if let Ok(cur_json) = serde_json::to_string(&self.general) {
             if cur_json != self.last_saved_general_json {
@@ -3870,8 +3873,18 @@ fn render_chat_view(
                         }
                     }
 
-                    for group in &groups {
+                    let viewport_bot_y = viewport_top_y + feed_height;
+                    for (group_idx, group) in groups.iter().enumerate() {
                         let group_top_y = ui.cursor().min.y;
+                        let is_visible = group_top_y >= viewport_top_y - 400.0
+                            && group_top_y <= viewport_bot_y + 120.0;
+                        let prio = if is_visible {
+                            100_000_u32.saturating_add(group_idx as u32)
+                        } else {
+                            group_idx as u32
+                        };
+                        images.set_fetch_priority(prio);
+
                         render_chat_message_group(
                             ui,
                             group,
@@ -3900,6 +3913,7 @@ fn render_chat_view(
                             ui.add(egui::Separator::default().spacing(4.0));
                         }
                     }
+                    images.reset_fetch_priority();
                     if force_scroll_bottom {
                         ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                     }
