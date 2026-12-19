@@ -609,7 +609,8 @@ fn render_logging_idle_tab(
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui.button("📦 Import Horizon Backup (.zip)...").clicked() {
+        if ui.button("📦 Import, Export & Auto-Backups...").clicked() {
+            modals.backup_inventory_loaded = false;
             modals.active = ActiveModal::ImportBackup;
         }
     });

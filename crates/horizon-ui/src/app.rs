@@ -103,6 +103,20 @@ enum BgResult {
     PickedFontFile(PathBuf),
     PickedSxcuFile(PathBuf),
     ImportedSpellcheckDict(Result<fchat_storage::SpellcheckLanguage, String>),
+    BackupInventoryLoaded {
+        inventory: fchat_storage::LocalBackupInventory,
+        existing_backups: Vec<fchat_storage::BackupArchiveEntry>,
+    },
+    PickedExportBackupDest {
+        path: PathBuf,
+        options: fchat_storage::BackupExportOptions,
+    },
+    BackupExported(Result<fchat_storage::BackupExportReport, String>),
+    PickedAutoBackupDir(PathBuf),
+    AutoBackupFinished {
+        result: Result<fchat_storage::BackupExportReport, String>,
+        manual: bool,
+    },
     PickedImageToUpload {
         conv_key: String,
         path: PathBuf,
@@ -234,6 +248,7 @@ pub struct HorizonApp {
     last_font_path: Option<Option<PathBuf>>,
     last_saved_general_json: String,
     ime_preedit_active: bool,
+    last_auto_backup_check: Instant,
 }
 
 impl HorizonApp {
@@ -353,6 +368,7 @@ impl HorizonApp {
             last_font_path: Some(init_font_path),
             last_saved_general_json: initial_general_json,
             ime_preedit_active: false,
+            last_auto_backup_check: Instant::now() - Duration::from_secs(50),
         };
 
         // Pre-fetch F-List mapping list and sync eicon index automatically in background
@@ -836,6 +852,85 @@ impl HorizonApp {
                         self.modals.spellcheck_status = Some((err, true));
                     }
                 },
+                BgResult::BackupInventoryLoaded {
+                    inventory,
+                    existing_backups,
+                } => {
+                    if self.modals.export_options.is_none() {
+                        self.modals.export_options =
+                            Some(fchat_storage::BackupExportOptions::all_from_inventory(&inventory));
+                    }
+                    self.modals.local_backup_inventory = Some(inventory);
+                    self.modals.existing_backups = existing_backups;
+                }
+                BgResult::PickedExportBackupDest { path, options } => {
+                    self.modals.export_in_progress = true;
+                    self.modals.export_error = None;
+                    self.modals.export_report = None;
+                    let log_store = self.log_store.clone();
+                    let settings_store = self.settings_store.clone();
+                    let general_clone = self.general.clone();
+                    let tx = self.bg_tx.clone();
+                    let ctx = ctx.clone();
+                    self.rt.spawn_blocking(move || {
+                        let result = fchat_storage::export_backup(
+                            &path,
+                            &options,
+                            &log_store,
+                            &settings_store,
+                            &general_clone,
+                        )
+                        .map_err(|e| e.to_string());
+                        let _ = tx.send(BgResult::BackupExported(result));
+                        ctx.request_repaint();
+                    });
+                }
+                BgResult::BackupExported(res) => {
+                    self.modals.export_in_progress = false;
+                    match res {
+                        Ok(rep) => {
+                            self.modals.export_report = Some(rep);
+                            self.modals.export_error = None;
+                            self.refresh_backup_inventory(ctx);
+                        }
+                        Err(err) => {
+                            self.modals.export_error = Some(err);
+                        }
+                    }
+                }
+                BgResult::PickedAutoBackupDir(dir) => {
+                    self.general.auto_backup.backup_dir = Some(dir);
+                    self.refresh_backup_inventory(ctx);
+                }
+                BgResult::AutoBackupFinished { result, manual } => {
+                    self.modals.auto_backup_in_progress = false;
+                    match result {
+                        Ok(rep) => {
+                            self.general.auto_backup.last_backup_unix =
+                                Some(chrono::Utc::now().timestamp());
+                            self.settings_store.save_general(&self.general);
+                            if manual {
+                                self.modals.auto_backup_status = Some((
+                                    format!(
+                                        "Backup saved: {}",
+                                        rep.zip_path
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("backup.zip")
+                                    ),
+                                    false,
+                                ));
+                            }
+                            self.refresh_backup_inventory(ctx);
+                        }
+                        Err(err) => {
+                            if manual {
+                                self.modals.auto_backup_status =
+                                    Some((format!("Backup failed: {err}"), true));
+                            }
+                        }
+                    }
+                }
                 BgResult::PickedImageToUpload { conv_key, path } => {
                     if let Ok(bytes) = std::fs::read(&path) {
                         let fname = path
@@ -1233,6 +1328,51 @@ impl HorizonApp {
                         ctx.request_repaint();
                     });
                 }
+                ModalAction::RefreshBackupInventory => {
+                    self.refresh_backup_inventory(ctx);
+                }
+                ModalAction::PickExportBackupDest(options) => {
+                    let tx = self.bg_tx.clone();
+                    let ctx = ctx.clone();
+                    let default_name = format!(
+                        "fchat-rs-backup-{}.zip",
+                        Local::now().format("%Y-%m-%d")
+                    );
+                    self.rt.spawn(async move {
+                        if let Some(file) = rfd::AsyncFileDialog::new()
+                            .set_title("Save F-Chat RS Backup Archive (.zip)")
+                            .set_file_name(&default_name)
+                            .add_filter("F-Chat RS Backup ZIP", &["zip"])
+                            .save_file()
+                            .await
+                        {
+                            let _ = tx.send(BgResult::PickedExportBackupDest {
+                                path: file.path().to_path_buf(),
+                                options,
+                            });
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+                ModalAction::PickAutoBackupDir => {
+                    let tx = self.bg_tx.clone();
+                    let ctx = ctx.clone();
+                    self.rt.spawn(async move {
+                        if let Some(folder) = rfd::AsyncFileDialog::new()
+                            .set_title("Choose Automated Backup Folder")
+                            .pick_folder()
+                            .await
+                        {
+                            let _ = tx.send(BgResult::PickedAutoBackupDir(
+                                folder.path().to_path_buf(),
+                            ));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+                ModalAction::RunAutoBackupNow => {
+                    self.trigger_auto_backup(ctx, true);
+                }
                 ModalAction::FetchMappings => self.fetch_mappings(),
                 ModalAction::InsertIntoInput(snippet) => {
                     if let Some(TabMode::Connected(sess)) =
@@ -1509,6 +1649,60 @@ impl HorizonApp {
         self.rt.spawn_blocking(move || {
             let res = inspect_horizon_backup(&path).map_err(|e| e.to_string());
             let _ = tx.send(BgResult::BackupInspected(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn refresh_backup_inventory(&self, ctx: &egui::Context) {
+        let settings_store = self.settings_store.clone();
+        let log_store = self.log_store.clone();
+        let backup_dir = self
+            .general
+            .auto_backup
+            .backup_dir
+            .clone()
+            .unwrap_or_else(|| default_data_dir().join("backups"));
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let inventory = fchat_storage::inspect_local_backup_data(&settings_store, &log_store);
+            let existing_backups = fchat_storage::list_existing_backups(&backup_dir);
+            let _ = tx.send(BgResult::BackupInventoryLoaded {
+                inventory,
+                existing_backups,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn trigger_auto_backup(&mut self, ctx: &egui::Context, manual: bool) {
+        if self.modals.auto_backup_in_progress {
+            return;
+        }
+        self.modals.auto_backup_in_progress = true;
+        if manual {
+            self.modals.auto_backup_status = None;
+        }
+        let settings_store = self.settings_store.clone();
+        let log_store = self.log_store.clone();
+        let general_clone = self.general.clone();
+        let backup_dir = self
+            .general
+            .auto_backup
+            .backup_dir
+            .clone()
+            .unwrap_or_else(|| default_data_dir().join("backups"));
+        let tx = self.bg_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let result = fchat_storage::run_auto_backup(
+                &settings_store,
+                &log_store,
+                &general_clone,
+                &backup_dir,
+            )
+            .map_err(|e| e.to_string());
+            let _ = tx.send(BgResult::AutoBackupFinished { result, manual });
             ctx.request_repaint();
         });
     }
@@ -1989,6 +2183,7 @@ impl eframe::App for HorizonApp {
             self.modals.active = ActiveModal::LogViewer;
         }
         if open_import_req {
+            self.modals.backup_inventory_loaded = false;
             self.modals.active = ActiveModal::ImportBackup;
         }
 
@@ -2071,7 +2266,8 @@ impl eframe::App for HorizonApp {
                                     if ui.button("📜 Offline Logs").clicked() {
                                         self.modals.active = ActiveModal::LogViewer;
                                     }
-                                    if ui.button("📦 Import Backup").clicked() {
+                                    if ui.button("📦 Backups").clicked() {
+                                        self.modals.backup_inventory_loaded = false;
                                         self.modals.active = ActiveModal::ImportBackup;
                                     }
                                 });
@@ -2255,6 +2451,23 @@ impl eframe::App for HorizonApp {
 
         // Dispatch queued media fetches in descending priority order (newest visible messages first)
         self.images.dispatch_pending_fetches(ctx);
+
+        // Periodic automated backup scheduler (checks once per minute)
+        if !self.modals.auto_backup_in_progress
+            && self.last_auto_backup_check.elapsed() >= Duration::from_secs(60)
+        {
+            self.last_auto_backup_check = Instant::now();
+            if let Some(interval) = self.general.auto_backup.frequency.interval_secs() {
+                let now = chrono::Utc::now().timestamp();
+                let due = match self.general.auto_backup.last_backup_unix {
+                    None => true,
+                    Some(last) => now.saturating_sub(last) >= interval,
+                };
+                if due {
+                    self.trigger_auto_backup(ctx, false);
+                }
+            }
+        }
 
         // Keep active spellcheck dictionaries synced when toggled or removed in Settings
         crate::spellcheck::sync_dictionaries(

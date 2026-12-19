@@ -226,6 +226,75 @@ impl SavedSearch {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutoBackupFrequency {
+    Disabled,
+    Every6Hours,
+    Daily,
+    Every3Days,
+    Weekly,
+    Monthly,
+}
+
+impl AutoBackupFrequency {
+    pub const ALL: &'static [Self] = &[
+        Self::Disabled,
+        Self::Every6Hours,
+        Self::Daily,
+        Self::Every3Days,
+        Self::Weekly,
+        Self::Monthly,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disabled => "Off (Manual only)",
+            Self::Every6Hours => "Every 6 hours",
+            Self::Daily => "Daily",
+            Self::Every3Days => "Every 3 days",
+            Self::Weekly => "Weekly",
+            Self::Monthly => "Monthly",
+        }
+    }
+
+    pub fn interval_secs(self) -> Option<i64> {
+        match self {
+            Self::Disabled => None,
+            Self::Every6Hours => Some(6 * 3600),
+            Self::Daily => Some(24 * 3600),
+            Self::Every3Days => Some(3 * 24 * 3600),
+            Self::Weekly => Some(7 * 24 * 3600),
+            Self::Monthly => Some(30 * 24 * 3600),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoBackupSettings {
+    pub frequency: AutoBackupFrequency,
+    pub backup_dir: Option<PathBuf>,
+    pub max_backups_to_keep: usize,
+    pub include_general_settings: bool,
+    pub include_logs: bool,
+    pub include_character_settings: bool,
+    pub last_backup_unix: Option<i64>,
+}
+
+impl Default for AutoBackupSettings {
+    fn default() -> Self {
+        Self {
+            frequency: AutoBackupFrequency::Disabled,
+            backup_dir: None,
+            max_backups_to_keep: 5,
+            include_general_settings: true,
+            include_logs: true,
+            include_character_settings: true,
+            last_backup_unix: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct SpellcheckLanguage {
@@ -296,6 +365,7 @@ pub struct GeneralSettings {
     pub custom_dictionary: Vec<String>,
     pub check_for_updates: bool,
     pub dismissed_update_version: Option<String>,
+    pub auto_backup: AutoBackupSettings,
 }
 
 impl Default for GeneralSettings {
@@ -348,6 +418,7 @@ impl Default for GeneralSettings {
             custom_dictionary: Vec::new(),
             check_for_updates: true,
             dismissed_update_version: None,
+            auto_backup: AutoBackupSettings::default(),
         }
     }
 }

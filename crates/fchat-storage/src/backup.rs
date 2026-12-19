@@ -10,11 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use uuid::Uuid;
-use zip::ZipArchive;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 #[derive(Debug, Error)]
 pub enum BackupError {
@@ -192,7 +193,7 @@ pub fn inspect_horizon_backup(zip_path: &Path) -> Result<BackupInspection, Backu
             let mut s = String::new();
             if entry.read_to_string(&mut s).is_ok() {
                 if let Ok(m) = serde_json::from_str::<HorizonManifest>(&s) {
-                    if m.app == "horizon" {
+                    if m.app == "horizon" || m.app == "fchat-rs" {
                         manifest = Some(m);
                     }
                 }
@@ -200,7 +201,7 @@ pub fn inspect_horizon_backup(zip_path: &Path) -> Result<BackupInspection, Backu
             continue;
         }
 
-        if norm == "settings" {
+        if norm == "settings" || norm == "fchat_rs_general_settings.json" {
             has_general_settings = true;
             continue;
         }
@@ -257,6 +258,14 @@ pub fn inspect_horizon_backup(zip_path: &Path) -> Result<BackupInspection, Backu
                     _ if !sub.is_empty() => info.has_settings = true,
                     _ => {}
                 },
+                "fchat_rs_settings.json" => {
+                    info.has_settings = true;
+                    info.has_pinned = true;
+                    info.has_eicons = true;
+                    info.has_recents = true;
+                    info.has_hidden = true;
+                    info.has_ads = true;
+                }
                 _ => {}
             }
         }
@@ -346,7 +355,22 @@ pub fn import_horizon_backup(
             continue;
         };
 
-        // Root general settings (`settings`)
+        // Root general settings (`fchat_rs_general_settings.json` from F-Chat RS or `settings` from Horizon)
+        if norm == "fchat_rs_general_settings.json" && options.include_general_settings {
+            let mut s = String::new();
+            if entry.read_to_string(&mut s).is_ok() {
+                if let Ok(restored) = serde_json::from_str::<GeneralSettings>(&s) {
+                    let keep_last_auto = general.auto_backup.last_backup_unix;
+                    *general = restored;
+                    if general.auto_backup.last_backup_unix.is_none() {
+                        general.auto_backup.last_backup_unix = keep_last_auto;
+                    }
+                    report.general_settings_imported = true;
+                }
+            }
+            continue;
+        }
+
         if norm == "settings" && options.include_general_settings {
             let mut s = String::new();
             if entry.read_to_string(&mut s).is_ok() {
@@ -385,6 +409,55 @@ pub fn import_horizon_backup(
         }
 
         match category {
+            "fchat_rs_settings.json" => {
+                let mut s = String::new();
+                if entry.read_to_string(&mut s).is_ok() {
+                    if let Ok(src) = serde_json::from_str::<crate::CharacterSettings>(&s) {
+                        let any_selected = options.include_character_settings
+                            || options.include_pinned
+                            || options.include_ads
+                            || options.include_eicons
+                            || options.include_recents
+                            || options.include_hidden;
+                        if any_selected {
+                            let cs = modified_char_settings
+                                .entry(char_name.to_string())
+                                .or_insert_with(|| settings_store.load_character(char_name));
+                            if options.include_character_settings {
+                                cs.channel_order = src.channel_order;
+                                cs.private_order = src.private_order;
+                                cs.channel_groups = src.channel_groups;
+                                cs.channel_modes = src.channel_modes;
+                                cs.conversation_settings = src.conversation_settings;
+                                cs.status_history = src.status_history;
+                                cs.status_pins = src.status_pins;
+                                cs.highlight_words = src.highlight_words;
+                                cs.highlight_users = src.highlight_users;
+                            }
+                            if options.include_pinned {
+                                cs.pinned_channels = src.pinned_channels;
+                                cs.pinned_private = src.pinned_private;
+                            }
+                            if options.include_ads {
+                                cs.ads = src.ads;
+                            }
+                            if options.include_eicons {
+                                cs.favorite_eicons = src.favorite_eicons;
+                                cs.recent_eicons = src.recent_eicons;
+                            }
+                            if options.include_recents {
+                                cs.recent_private = src.recent_private;
+                                cs.recent_channels = src.recent_channels;
+                            }
+                            if options.include_hidden {
+                                cs.hidden_users = src.hidden_users;
+                            }
+                            imported_chars.insert(char_name.to_string());
+                            report.settings_updated += 1;
+                        }
+                    }
+                }
+            }
             "logs" if options.include_logs => {
                 if sub.is_empty() || sub.ends_with(".idx") || is_filesystem_artifact(sub) {
                     continue;
@@ -850,12 +923,357 @@ pub fn detect_horizon_data_dirs() -> Vec<PathBuf> {
     found
 }
 
+// ─── Export & Automated Backup Engine ───────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct LocalCharacterBackupInfo {
+    pub name: String,
+    pub has_settings: bool,
+    pub log_file_count: usize,
+    pub log_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LocalBackupInventory {
+    pub characters: Vec<LocalCharacterBackupInfo>,
+    pub total_log_files: usize,
+    pub total_log_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupExportOptions {
+    pub selected_characters: HashSet<String>,
+    pub include_general_settings: bool,
+    pub include_logs: bool,
+    pub include_character_settings: bool,
+}
+
+impl BackupExportOptions {
+    pub fn all_from_inventory(inv: &LocalBackupInventory) -> Self {
+        Self {
+            selected_characters: inv.characters.iter().map(|c| c.name.clone()).collect(),
+            include_general_settings: true,
+            include_logs: true,
+            include_character_settings: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupExportReport {
+    pub zip_path: PathBuf,
+    pub characters_exported: usize,
+    pub log_files_exported: usize,
+    pub total_files: usize,
+    pub archive_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupArchiveEntry {
+    pub filename: String,
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    pub modified_unix: i64,
+}
+
+fn is_non_character_dir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "cache" | "backups" | "dictionaries" | "logs" | "tmp" | "_"
+    ) || name.starts_with('.')
+}
+
+/// Scan local `SettingsStore` and `LogStore` directories to build an export inventory.
+pub fn inspect_local_backup_data(
+    settings_store: &SettingsStore,
+    log_store: &LogStore,
+) -> LocalBackupInventory {
+    let mut map: BTreeMap<String, LocalCharacterBackupInfo> = BTreeMap::new();
+
+    // 1. Scan settings directories
+    if let Ok(entries) = std::fs::read_dir(settings_store.data_dir()) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_non_character_dir(&name) {
+                continue;
+            }
+            let has_settings = entry.path().join("character_settings.json").is_file();
+            if has_settings {
+                let info = map.entry(name.clone()).or_insert_with(|| LocalCharacterBackupInfo {
+                    name,
+                    has_settings: false,
+                    log_file_count: 0,
+                    log_bytes: 0,
+                });
+                info.has_settings = true;
+            }
+        }
+    }
+
+    // 2. Scan log directories
+    if let Ok(entries) = std::fs::read_dir(log_store.root_dir()) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_non_character_dir(&name) {
+                continue;
+            }
+            let logs_dir = entry.path().join("logs");
+            if !logs_dir.is_dir() {
+                continue;
+            }
+            let mut count = 0usize;
+            let mut bytes = 0u64;
+            if let Ok(files) = std::fs::read_dir(&logs_dir) {
+                for f in files.flatten() {
+                    let p = f.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let fname = f.file_name().to_string_lossy().into_owned();
+                    if is_filesystem_artifact(&fname) {
+                        continue;
+                    }
+                    let sz = f.metadata().map(|m| m.len()).unwrap_or(0);
+                    bytes = bytes.saturating_add(sz);
+                    if !fname.ends_with(".idx") {
+                        count += 1;
+                    }
+                }
+            }
+            if count > 0 {
+                let info = map.entry(name.clone()).or_insert_with(|| LocalCharacterBackupInfo {
+                    name,
+                    has_settings: false,
+                    log_file_count: 0,
+                    log_bytes: 0,
+                });
+                info.log_file_count += count;
+                info.log_bytes = info.log_bytes.saturating_add(bytes);
+            }
+        }
+    }
+
+    let mut inv = LocalBackupInventory::default();
+    for info in map.into_values() {
+        inv.total_log_files += info.log_file_count;
+        inv.total_log_bytes = inv.total_log_bytes.saturating_add(info.log_bytes);
+        inv.characters.push(info);
+    }
+    inv
+}
+
+/// Export selected settings and chat logs into a compressed, atomic F-Chat RS `.zip` backup archive.
+pub fn export_backup(
+    dest_zip: &Path,
+    options: &BackupExportOptions,
+    log_store: &LogStore,
+    settings_store: &SettingsStore,
+    general: &GeneralSettings,
+) -> Result<BackupExportReport, BackupError> {
+    if let Some(parent) = dest_zip.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    let tmp_zip = dest_zip.with_extension(format!("zip.tmp.{}", Uuid::new_v4()));
+    let write_res: Result<(usize, usize, usize), BackupError> = (|| {
+        let file = File::create(&tmp_zip)?;
+        let mut zw = ZipWriter::new(file);
+        let zip_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        let mut total_files = 0usize;
+        let mut log_files_exported = 0usize;
+        let mut exported_chars: Vec<String> = Vec::new();
+
+        if options.include_general_settings {
+            if let Ok(json) = serde_json::to_vec_pretty(general) {
+                zw.start_file("fchat_rs_general_settings.json", zip_opts)?;
+                zw.write_all(&json)?;
+                total_files += 1;
+            }
+        }
+
+        let mut sorted_chars: Vec<String> = options.selected_characters.iter().cloned().collect();
+        sorted_chars.sort();
+
+        for ch in &sorted_chars {
+            let mut ch_had_data = false;
+
+            if options.include_character_settings {
+                let cs_path = settings_store
+                    .data_dir()
+                    .join(crate::safe_path_component(ch))
+                    .join("character_settings.json");
+                if cs_path.is_file() {
+                    if let Ok(bytes) = std::fs::read(&cs_path) {
+                        zw.start_file(format!("characters/{ch}/fchat_rs_settings.json"), zip_opts)?;
+                        zw.write_all(&bytes)?;
+                        total_files += 1;
+                        ch_had_data = true;
+                    }
+                }
+            }
+
+            if options.include_logs {
+                let logs_dir = log_store
+                    .root_dir()
+                    .join(crate::safe_path_component(ch))
+                    .join("logs");
+                if logs_dir.is_dir() {
+                    if let Ok(entries) = std::fs::read_dir(&logs_dir) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if !p.is_file() {
+                                continue;
+                            }
+                            let fname = entry.file_name().to_string_lossy().into_owned();
+                            if is_filesystem_artifact(&fname) {
+                                continue;
+                            }
+                            if let Ok(bytes) = std::fs::read(&p) {
+                                zw.start_file(format!("characters/{ch}/logs/{fname}"), zip_opts)?;
+                                zw.write_all(&bytes)?;
+                                total_files += 1;
+                                if !fname.ends_with(".idx") {
+                                    log_files_exported += 1;
+                                }
+                                ch_had_data = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ch_had_data {
+                exported_chars.push(ch.clone());
+            }
+        }
+
+        let manifest = HorizonManifest {
+            version: 2,
+            created_at: Utc::now().to_rfc3339(),
+            app: "fchat-rs".to_string(),
+            expected_files: total_files + 1,
+            characters: exported_chars.clone(),
+            log_directory: None,
+        };
+        if let Ok(m_json) = serde_json::to_vec_pretty(&manifest) {
+            zw.start_file("manifest.json", zip_opts)?;
+            zw.write_all(&m_json)?;
+            total_files += 1;
+        }
+
+        zw.finish()?;
+        Ok((exported_chars.len(), log_files_exported, total_files))
+    })();
+
+    let (characters_exported, log_files_exported, total_files) = match write_res {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_zip);
+            return Err(e);
+        }
+    };
+
+    if dest_zip.exists() {
+        let _ = std::fs::remove_file(dest_zip);
+    }
+    std::fs::rename(&tmp_zip, dest_zip)?;
+    let archive_bytes = std::fs::metadata(dest_zip).map(|m| m.len()).unwrap_or(0);
+
+    Ok(BackupExportReport {
+        zip_path: dest_zip.to_path_buf(),
+        characters_exported,
+        log_files_exported,
+        total_files,
+        archive_bytes,
+    })
+}
+
+const AUTO_BACKUP_PREFIX: &str = "fchat-rs-auto-backup-";
+
+/// List existing `.zip` backups in `backup_dir`, newest first.
+pub fn list_existing_backups(backup_dir: &Path) -> Vec<BackupArchiveEntry> {
+    let Ok(entries) = std::fs::read_dir(backup_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        if !fname.to_ascii_lowercase().ends_with(".zip") {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified_unix = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        out.push(BackupArchiveEntry {
+            filename: fname,
+            path: p,
+            size_bytes,
+            modified_unix,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.modified_unix
+            .cmp(&a.modified_unix)
+            .then_with(|| b.filename.cmp(&a.filename))
+    });
+    out
+}
+
+/// Run an automated backup into `backup_dir` and prune oldest auto-backups beyond `max_backups_to_keep`.
+pub fn run_auto_backup(
+    settings_store: &SettingsStore,
+    log_store: &LogStore,
+    general: &GeneralSettings,
+    backup_dir: &Path,
+) -> Result<BackupExportReport, BackupError> {
+    std::fs::create_dir_all(backup_dir)?;
+    let inv = inspect_local_backup_data(settings_store, log_store);
+    let opts = BackupExportOptions {
+        selected_characters: inv.characters.iter().map(|c| c.name.clone()).collect(),
+        include_general_settings: general.auto_backup.include_general_settings,
+        include_logs: general.auto_backup.include_logs,
+        include_character_settings: general.auto_backup.include_character_settings,
+    };
+
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
+    let dest = backup_dir.join(format!("{AUTO_BACKUP_PREFIX}{stamp}.zip"));
+    let report = export_backup(&dest, &opts, log_store, settings_store, general)?;
+
+    // Prune oldest automatic backups beyond retention limit
+    let keep = general.auto_backup.max_backups_to_keep.max(1);
+    let mut auto_files: Vec<BackupArchiveEntry> = list_existing_backups(backup_dir)
+        .into_iter()
+        .filter(|e| e.filename.starts_with(AUTO_BACKUP_PREFIX))
+        .collect();
+    if auto_files.len() > keep {
+        for old in auto_files.drain(keep..) {
+            let _ = std::fs::remove_file(&old.path);
+        }
+    }
+
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use zip::write::SimpleFileOptions;
-    use zip::ZipWriter;
 
     #[test]
     fn test_v2_horizon_backup_inspect_import_and_merge() {
@@ -994,6 +1412,95 @@ mod tests {
         }
         let err = inspect_horizon_backup(&zip_path).unwrap_err();
         assert!(matches!(err, BackupError::LogViewerExportNotSupported));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_export_and_reimport_roundtrip_and_auto_backup_pruning() {
+        let tmp = std::env::temp_dir().join(format!("fchat_rs_exp_ut_{}", Uuid::new_v4()));
+        let src_data = tmp.join("src_data");
+        let dst_data = tmp.join("dst_data");
+        let backups_dir = tmp.join("backups");
+        std::fs::create_dir_all(&src_data).unwrap();
+        std::fs::create_dir_all(&dst_data).unwrap();
+
+        let src_logs = LogStore::new(&src_data);
+        let src_settings = SettingsStore::new(&src_data);
+        let mut src_general = GeneralSettings::default();
+        src_general.account = "export_acc".into();
+        src_general.font_size = 17.5;
+        src_general.auto_backup.max_backups_to_keep = 2;
+        src_settings.save_general(&src_general);
+
+        let mut cs = crate::CharacterSettings::default();
+        cs.pinned_channels = vec!["Frontpage".into()];
+        cs.favorite_eicons = vec!["party".into()];
+        src_settings.save_character("Nova", &cs);
+
+        src_logs
+            .append(
+                "Nova",
+                "#frontpage",
+                "Frontpage",
+                &LogRecord {
+                    time: Utc.timestamp_opt(1700001000, 0).unwrap(),
+                    msg_type: LogMessageType::Message,
+                    sender: "Nova".into(),
+                    text: "Export roundtrip test!".into(),
+                },
+            )
+            .unwrap();
+
+        let inv = inspect_local_backup_data(&src_settings, &src_logs);
+        assert_eq!(inv.characters.len(), 1);
+        assert_eq!(inv.characters[0].name, "Nova");
+        assert_eq!(inv.characters[0].log_file_count, 1);
+
+        let export_zip = tmp.join("manual-export.zip");
+        let opts = BackupExportOptions::all_from_inventory(&inv);
+        let exp_rep =
+            export_backup(&export_zip, &opts, &src_logs, &src_settings, &src_general).unwrap();
+        assert_eq!(exp_rep.characters_exported, 1);
+        assert_eq!(exp_rep.log_files_exported, 1);
+        assert!(exp_rep.archive_bytes > 0);
+
+        // Inspect & import into a fresh data dir
+        let insp = inspect_horizon_backup(&export_zip).unwrap();
+        assert_eq!(insp.manifest.as_ref().unwrap().app, "fchat-rs");
+        assert!(insp.has_general_settings);
+        assert_eq!(insp.characters.len(), 1);
+
+        let dst_logs = LogStore::new(&dst_data);
+        let dst_settings = SettingsStore::new(&dst_data);
+        let mut dst_general = GeneralSettings::default();
+        let imp_opts = BackupImportOptions::all_from_inspection(&insp);
+        let imp_rep = import_horizon_backup(
+            &export_zip,
+            &imp_opts,
+            &dst_logs,
+            &dst_settings,
+            &mut dst_general,
+        )
+        .unwrap();
+        assert_eq!(imp_rep.characters_imported, 1);
+        assert_eq!(imp_rep.log_messages_imported, 1);
+        assert_eq!(dst_general.account, "export_acc");
+        assert!((dst_general.font_size - 17.5).abs() < 0.01);
+        let restored_cs = dst_settings.load_character("Nova");
+        assert_eq!(restored_cs.pinned_channels, vec!["Frontpage"]);
+        assert_eq!(restored_cs.favorite_eicons, vec!["party"]);
+
+        // Test auto-backup creation + retention pruning (max_backups_to_keep = 2)
+        std::fs::create_dir_all(&backups_dir).unwrap();
+        for idx in 0..3 {
+            let fake = backups_dir.join(format!("fchat-rs-auto-backup-2026-01-0{}_000000.zip", idx + 1));
+            std::fs::write(&fake, b"old").unwrap();
+        }
+        let auto_rep = run_auto_backup(&src_settings, &src_logs, &src_general, &backups_dir).unwrap();
+        assert!(auto_rep.zip_path.is_file());
+        let listed = list_existing_backups(&backups_dir);
+        assert_eq!(listed.len(), 2);
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

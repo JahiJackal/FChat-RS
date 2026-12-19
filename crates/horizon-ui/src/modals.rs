@@ -15,8 +15,9 @@ use fchat_protocol::{
     Status,
 };
 use fchat_storage::{
-    format_day_number, AdEntry, BackupImportOptions, BackupImportReport, BackupInspection,
-    ConversationSettings, GeneralSettings, LogRecord, LogStore, TriState,
+    format_day_number, AdEntry, BackupArchiveEntry, BackupExportOptions, BackupExportReport,
+    BackupImportOptions, BackupImportReport, BackupInspection, ConversationSettings,
+    GeneralSettings, LocalBackupInventory, LogRecord, LogStore, TriState,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -142,13 +143,23 @@ pub struct ModalStates {
     pub uploader_test_busy: bool,
     pub uploader_test_result: Option<Result<String, String>>,
 
-    // Horizon backup import
+    // Import, Export & Automated Backups modal
+    pub backup_tab: usize, // 0=Import, 1=Export, 2=Automated Backups
+    pub backup_inventory_loaded: bool,
     pub backup_path_input: String,
     pub backup_inspection: Option<BackupInspection>,
     pub backup_options: Option<BackupImportOptions>,
     pub backup_error: Option<String>,
     pub backup_in_progress: bool,
     pub backup_report: Option<BackupImportReport>,
+    pub local_backup_inventory: Option<LocalBackupInventory>,
+    pub export_options: Option<BackupExportOptions>,
+    pub export_in_progress: bool,
+    pub export_report: Option<BackupExportReport>,
+    pub export_error: Option<String>,
+    pub auto_backup_in_progress: bool,
+    pub auto_backup_status: Option<(String, bool)>,
+    pub existing_backups: Vec<BackupArchiveEntry>,
 
     // Eicon picker
     pub eicon_tab: usize, // 0=Pinned, 1=Search
@@ -253,6 +264,10 @@ pub enum ModalAction {
         path: PathBuf,
         options: BackupImportOptions,
     },
+    RefreshBackupInventory,
+    PickExportBackupDest(BackupExportOptions),
+    PickAutoBackupDir,
+    RunAutoBackupNow,
     PickLogDir,
     PickFontFile,
     PickSxcuFile,
@@ -362,7 +377,13 @@ pub fn render_modals(
             show_log_viewer(ctx, modals, log_store, general, palette);
         }
         ActiveModal::ImportBackup => {
-            show_import_backup(ctx, modals, palette, &mut actions);
+            crate::backup_modal::show_backup_center_modal(
+                ctx,
+                modals,
+                general,
+                palette,
+                &mut actions,
+            );
         }
         ActiveModal::AdCenter => {
             if let Some(sess) = session {
@@ -2862,237 +2883,6 @@ fn show_user_menu(
     }
 }
 
-
-fn show_import_backup(
-    ctx: &egui::Context,
-    modals: &mut ModalStates,
-    palette: &ThemePalette,
-    actions: &mut Vec<ModalAction>,
-) {
-    let mut open = true;
-    show_centered_modal(
-        ctx,
-        "import_backup",
-        "Import Horizon Backup (.zip)",
-        [660.0, 540.0],
-        palette,
-        &mut open,
-        |ui| {
-            ui.label(
-                RichText::new(
-                    "Import a Horizon export archive (.zip) created via Horizon's Settings → Import/Export. Supports both v2 JSON logs and v1 binary logs.",
-                )
-                .small()
-                .color(palette.text_muted),
-            );
-            ui.add_space(6.0);
-
-            ui.horizontal(|ui| {
-                ui.add_enabled(
-                    !modals.backup_in_progress,
-                    egui::TextEdit::singleline(&mut modals.backup_path_input)
-                        .hint_text("/path/to/horizon-export-....zip")
-                        .desired_width(370.0),
-                );
-                if ui
-                    .add_enabled(!modals.backup_in_progress, egui::Button::new("📂 Browse..."))
-                    .clicked()
-                {
-                    actions.push(ModalAction::PickBackupFile);
-                }
-                if ui
-                    .add_enabled(
-                        !modals.backup_in_progress && !modals.backup_path_input.trim().is_empty(),
-                        egui::Button::new("Inspect"),
-                    )
-                    .clicked()
-                {
-                    let p = PathBuf::from(modals.backup_path_input.trim());
-                    actions.push(ModalAction::InspectBackup(p));
-                }
-            });
-
-            if let Some(err) = &modals.backup_error {
-                ui.add_space(6.0);
-                ui.colored_label(palette.danger, err);
-            }
-
-            if modals.backup_in_progress {
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Importing Horizon backup archive...");
-                });
-                return;
-            }
-
-            if let Some(rep) = &modals.backup_report {
-                ui.add_space(8.0);
-                egui::Frame::new()
-                    .fill(palette.panel_bg)
-                    .inner_margin(egui::Margin::same(10))
-                    .corner_radius(6.0)
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("✓ Backup Import Complete!").strong().color(palette.success));
-                        ui.label(format!("Characters imported: {}", rep.characters_imported));
-                        ui.label(format!(
-                            "Log conversations imported: {} ({} total messages)",
-                            rep.log_conversations_imported, rep.log_messages_imported
-                        ));
-                        ui.label(format!("Character settings files imported: {}", rep.settings_updated));
-                        if rep.general_settings_imported {
-                            ui.label("General / global settings updated.");
-                        }
-                        if !rep.warnings.is_empty() {
-                            ui.add_space(4.0);
-                            ui.label(RichText::new(format!("Warnings ({}):", rep.warnings.len())).small().color(palette.warning));
-                            for w in rep.warnings.iter().take(5) {
-                                ui.label(RichText::new(w).small().color(palette.text_muted));
-                            }
-                        }
-                        ui.add_space(6.0);
-                        if ui.button("📜 Open Log Viewer").clicked() {
-                            modals.log_loaded_key.clear();
-                            modals.log_char.clear();
-                            modals.log_conv_key.clear();
-                            modals.active = ActiveModal::LogViewer;
-                        }
-                    });
-            }
-
-            if let (Some(insp), Some(opts)) = (&modals.backup_inspection, &mut modals.backup_options) {
-                ui.separator();
-                if let Some(m) = &insp.manifest {
-                    ui.label(
-                        RichText::new(format!(
-                            "Horizon Backup v{} • Created {} • {} files in archive",
-                            m.version, m.created_at, insp.total_entries
-                        ))
-                        .small()
-                        .color(palette.text_muted),
-                    );
-                } else {
-                    ui.label(
-                        RichText::new(format!(
-                            "Legacy Horizon Backup (no manifest) • {} files in archive",
-                            insp.total_entries
-                        ))
-                        .small()
-                        .color(palette.text_muted),
-                    );
-                }
-                ui.add_space(6.0);
-
-                ui.label(RichText::new("Data Categories to Import:").strong());
-                ui.horizontal_wrapped(|ui| {
-                    if insp.has_general_settings || insp.has_global_char_settings {
-                        ui.checkbox(&mut opts.include_general_settings, "General / Global Settings");
-                    }
-                    if insp.characters.iter().any(|c| c.has_logs) {
-                        ui.checkbox(&mut opts.include_logs, "Chat Logs");
-                    }
-                    if insp.characters.iter().any(|c| c.has_pinned) {
-                        ui.checkbox(&mut opts.include_pinned, "Pinned Channels & PMs");
-                    }
-                    if insp.characters.iter().any(|c| c.has_ads) {
-                        ui.checkbox(&mut opts.include_ads, "Ad Center Ads");
-                    }
-                    if insp.characters.iter().any(|c| c.has_eicons) {
-                        ui.checkbox(&mut opts.include_eicons, "Favorite EIcons");
-                    }
-                    if insp.characters.iter().any(|c| c.has_recents) {
-                        ui.checkbox(&mut opts.include_recents, "Recent Conversations");
-                    }
-                    if insp.characters.iter().any(|c| c.has_hidden) {
-                        ui.checkbox(&mut opts.include_hidden, "Hidden Users");
-                    }
-                    if insp.characters.iter().any(|c| c.has_settings) {
-                        ui.checkbox(&mut opts.include_character_settings, "Character Settings & Groups");
-                    }
-                });
-
-                if opts.include_logs {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Existing logs:").small());
-                        ui.radio_value(
-                            &mut opts.merge_logs,
-                            true,
-                            "Merge & deduplicate chronologically (Recommended)",
-                        );
-                        ui.radio_value(&mut opts.merge_logs, false, "Overwrite existing");
-                    });
-                }
-
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Characters ({}):", insp.characters.len())).strong());
-                    if ui.small_button("Select All").clicked() {
-                        opts.selected_characters =
-                            insp.characters.iter().map(|c| c.name.clone()).collect();
-                    }
-                    if ui.small_button("Select None").clicked() {
-                        opts.selected_characters.clear();
-                    }
-                });
-
-                ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
-                    for ch in &insp.characters {
-                        let mut sel = opts.selected_characters.contains(&ch.name);
-                        ui.horizontal(|ui| {
-                            if ui.checkbox(&mut sel, RichText::new(&ch.name).strong()).changed() {
-                                if sel {
-                                    opts.selected_characters.insert(ch.name.clone());
-                                } else {
-                                    opts.selected_characters.remove(&ch.name);
-                                }
-                            }
-                            let mut badges = Vec::new();
-                            if ch.has_logs {
-                                badges.push(format!("Logs ({})", ch.log_file_count));
-                            }
-                            if ch.has_pinned {
-                                badges.push("Pinned".into());
-                            }
-                            if ch.has_ads {
-                                badges.push("Ads".into());
-                            }
-                            if ch.has_eicons {
-                                badges.push("EIcons".into());
-                            }
-                            if ch.has_settings {
-                                badges.push("Settings".into());
-                            }
-                            ui.label(
-                                RichText::new(badges.join(" • "))
-                                    .small()
-                                    .color(palette.text_muted),
-                            );
-                        });
-                    }
-                });
-
-                ui.separator();
-                let can_run = !opts.selected_characters.is_empty() || opts.include_general_settings;
-                if ui
-                    .add_enabled(
-                        can_run,
-                        egui::Button::new(RichText::new("📦 Start Import").strong().color(Color32::WHITE))
-                            .fill(palette.accent),
-                    )
-                    .clicked()
-                {
-                    actions.push(ModalAction::RunBackupImport {
-                        path: insp.zip_path.clone(),
-                        options: opts.clone(),
-                    });
-                }
-            }
-        });
-
-    if !open {
-        modals.active = ActiveModal::None;
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 fn render_kink_card(

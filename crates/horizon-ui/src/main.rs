@@ -2,6 +2,7 @@
 
 mod app;
 mod audio;
+mod backup_modal;
 mod bbcode_render;
 mod char_select;
 mod chat_overlays;
