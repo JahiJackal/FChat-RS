@@ -1787,7 +1787,14 @@ impl eframe::App for HorizonApp {
                             palette.sidebar_bg
                         };
 
-                        let mut close_clicked = false;
+                        let text_col = if is_active {
+                            Color32::WHITE
+                        } else if mentions > 0 {
+                            Color32::BLACK
+                        } else {
+                            palette.text_primary
+                        };
+                        let mut close_rect = egui::Rect::NOTHING;
                         let frame_resp = egui::Frame::new()
                             .fill(fill)
                             .corner_radius(7.0)
@@ -1823,13 +1830,6 @@ impl eframe::App for HorizonApp {
                                     } else {
                                         tab.title()
                                     };
-                                    let text_col = if is_active {
-                                        Color32::WHITE
-                                    } else if mentions > 0 {
-                                        Color32::BLACK
-                                    } else {
-                                        palette.text_primary
-                                    };
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(title)
@@ -1839,34 +1839,41 @@ impl eframe::App for HorizonApp {
                                         )
                                         .selectable(false),
                                     );
-                                    let (close_rect, close_resp) =
-                                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
-                                    if close_resp.hovered() {
-                                        ui.painter().rect_filled(
-                                            close_rect,
-                                            4.0,
-                                            Color32::from_rgba_unmultiplied(0, 0, 0, 55),
-                                        );
-                                    }
-                                    paint_icon(
-                                        ui.painter(),
-                                        close_rect.center(),
-                                        11.0,
-                                        IconKind::Close,
-                                        text_col,
-                                    );
-                                    if close_resp.clicked() {
-                                        close_clicked = true;
-                                        close_tab_req = Some(idx);
-                                    }
+                                    let (cr, _) =
+                                        ui.allocate_exact_size(Vec2::splat(16.0), Sense::empty());
+                                    close_rect = cr;
                                 });
                             })
                             .response
                             .interact(Sense::click());
-                        if !close_clicked && frame_resp.clicked() {
+                        // Interact with the close button *after* the tab frame so it sits above the tab in hit-testing
+                        let close_resp = ui
+                            .interact(
+                                close_rect,
+                                ui.id().with(("top_tab_close", idx)),
+                                Sense::click(),
+                            )
+                            .on_hover_text("Close Tab");
+                        if close_resp.hovered() {
+                            ui.painter().rect_filled(
+                                close_rect,
+                                4.0,
+                                Color32::from_rgba_unmultiplied(0, 0, 0, 55),
+                            );
+                        }
+                        paint_icon(
+                            ui.painter(),
+                            close_rect.center(),
+                            11.0,
+                            IconKind::Close,
+                            text_col,
+                        );
+                        if close_resp.clicked() {
+                            close_tab_req = Some(idx);
+                        } else if frame_resp.clicked() {
                             self.active_tab_idx = idx;
                         }
-                        if frame_resp.middle_clicked() {
+                        if frame_resp.middle_clicked() || close_resp.middle_clicked() {
                             close_tab_req = Some(idx);
                         }
                     }
