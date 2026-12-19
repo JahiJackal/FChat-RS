@@ -803,6 +803,13 @@ fn show_profile_viewer(
                                 modals.profile_history[modals.profile_history_idx].clone();
                             modals.gallery_lightbox_idx = None;
                         }
+                        if ui
+                            .button("↻")
+                            .on_hover_text("Reload profile from F-List")
+                            .clicked()
+                        {
+                            actions.push(ModalAction::FetchProfile(target.clone()));
+                        }
                         ui.label(
                             RichText::new(format!("Profile: {target}"))
                                 .family(bold_font_family())
@@ -817,6 +824,13 @@ fn show_profile_viewer(
                                 .clicked()
                             {
                                 open = false;
+                            }
+                            if ui
+                                .button("Open on Browser")
+                                .on_hover_text("Open profile in web browser")
+                                .clicked()
+                            {
+                                actions.push(ModalAction::OpenUrl(profile_url(&target)));
                             }
                         });
                     });
@@ -973,100 +987,23 @@ fn show_profile_viewer(
 
                                         ui.add_space(8.0);
 
-                                        // Action buttons below avatar (Horizon sidebar style)
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                                            if ui.button("💬 PM").clicked() {
-                                                if let Some(sess) = session.as_deref_mut() {
-                                                    let k = sess.ensure_private_conversation(&target);
-                                                    sess.select_conversation(&k);
-                                                    modals.gallery_lightbox_idx = None;
-                                                    modals.friend_modal.close();
-                                                    modals.return_to_modal = None;
-                                                    modals.active = ActiveModal::None;
-                                                }
+                                        // PM action button below avatar
+                                        if ui
+                                            .add(
+                                                egui::Button::new("💬 PM")
+                                                    .min_size(Vec2::new(ui.available_width(), 26.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            if let Some(sess) = session.as_deref_mut() {
+                                                let k = sess.ensure_private_conversation(&target);
+                                                sess.select_conversation(&k);
+                                                modals.gallery_lightbox_idx = None;
+                                                modals.friend_modal.close();
+                                                modals.return_to_modal = None;
+                                                modals.active = ActiveModal::None;
                                             }
-                                            if ui
-                                                .button("↻ Reload")
-                                                .on_hover_text("Reload profile from F-List")
-                                                .clicked()
-                                            {
-                                                actions.push(ModalAction::FetchProfile(target.clone()));
-                                            }
-                                            if ui
-                                                .button("🌐 F-List")
-                                                .on_hover_text("Open profile in web browser")
-                                                .clicked()
-                                            {
-                                                actions.push(ModalAction::OpenUrl(profile_url(&target)));
-                                            }
-                                            if let Some(sess) = session.as_deref() {
-                                                let is_bm = sess
-                                                    .get_character(&target)
-                                                    .map(|c| c.is_bookmarked)
-                                                    .unwrap_or(false);
-                                                if ui
-                                                    .button(if is_bm {
-                                                        "★ Unbookmark"
-                                                    } else {
-                                                        "☆ Bookmark"
-                                                    })
-                                                    .clicked()
-                                                {
-                                                    actions.push(ModalAction::ToggleBookmark {
-                                                        name: target.clone(),
-                                                        add: !is_bm,
-                                                    });
-                                                }
-                                                if !prof.is_self
-                                                    && !target
-                                                        .eq_ignore_ascii_case(&sess.own_character)
-                                                    && prof.id > 0
-                                                {
-                                                    let is_any_friend = sess
-                                                        .get_character(&target)
-                                                        .map(|c| {
-                                                            c.is_friend || c.is_character_friend
-                                                        })
-                                                        .unwrap_or(false)
-                                                        || (modals.friend_modal.target_id
-                                                            == prof.id
-                                                            && !modals
-                                                                .friend_modal
-                                                                .data
-                                                                .existing
-                                                                .is_empty());
-                                                    let friend_btn = if is_any_friend {
-                                                        ui.add(
-                                                            egui::Button::new(
-                                                                RichText::new("Friend")
-                                                                    .strong()
-                                                                    .color(Color32::WHITE),
-                                                            )
-                                                            .fill(palette.success),
-                                                        )
-                                                        .on_hover_text(format!(
-                                                            "Manage friends & requests with {target}"
-                                                        ))
-                                                    } else {
-                                                        ui.button("+ Friend").on_hover_text(format!(
-                                                            "Add {target} as a friend or manage requests"
-                                                        ))
-                                                    };
-                                                    if friend_btn.clicked() {
-                                                        modals
-                                                            .friend_modal
-                                                            .open_for(target.clone(), prof.id);
-                                                        actions.push(
-                                                            ModalAction::FetchCharacterFriends {
-                                                                target_name: target.clone(),
-                                                                target_id: prof.id,
-                                                            },
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        });
+                                        }
 
                                         if let Some((ref st_target, ref st_msg, is_err)) =
                                             modals.profile_friend_status
@@ -1276,6 +1213,79 @@ fn show_profile_viewer(
                                     2,
                                     format!("Images ({})", prof.images.len()),
                                 );
+
+                                // Opposite end of the tab bar: Bookmark (left) + Friend (far right)
+                                if let Some(sess) = session.as_deref() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if !prof.is_self
+                                                && !target
+                                                    .eq_ignore_ascii_case(&sess.own_character)
+                                                && prof.id > 0
+                                            {
+                                                let is_any_friend = sess
+                                                    .get_character(&target)
+                                                    .map(|c| {
+                                                        c.is_friend || c.is_character_friend
+                                                    })
+                                                    .unwrap_or(false)
+                                                    || (modals.friend_modal.target_id == prof.id
+                                                        && !modals
+                                                            .friend_modal
+                                                            .data
+                                                            .existing
+                                                            .is_empty());
+                                                let friend_btn = if is_any_friend {
+                                                    ui.add(
+                                                        egui::Button::new(
+                                                            RichText::new("Friend")
+                                                                .strong()
+                                                                .color(Color32::WHITE),
+                                                        )
+                                                        .fill(palette.success),
+                                                    )
+                                                    .on_hover_text(format!(
+                                                        "Manage friends & requests with {target}"
+                                                    ))
+                                                } else {
+                                                    ui.button("+ Friend").on_hover_text(format!(
+                                                        "Add {target} as a friend or manage requests"
+                                                    ))
+                                                };
+                                                if friend_btn.clicked() {
+                                                    modals
+                                                        .friend_modal
+                                                        .open_for(target.clone(), prof.id);
+                                                    actions.push(
+                                                        ModalAction::FetchCharacterFriends {
+                                                            target_name: target.clone(),
+                                                            target_id: prof.id,
+                                                        },
+                                                    );
+                                                }
+                                            }
+
+                                            let is_bm = sess
+                                                .get_character(&target)
+                                                .map(|c| c.is_bookmarked)
+                                                .unwrap_or(false);
+                                            if ui
+                                                .button(if is_bm {
+                                                    "★ Unbookmark"
+                                                } else {
+                                                    "☆ Bookmark"
+                                                })
+                                                .clicked()
+                                            {
+                                                actions.push(ModalAction::ToggleBookmark {
+                                                    name: target.clone(),
+                                                    add: !is_bm,
+                                                });
+                                            }
+                                        },
+                                    );
+                                }
                             });
                             ui.separator();
 
