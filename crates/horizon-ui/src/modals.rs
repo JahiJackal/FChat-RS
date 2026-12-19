@@ -5,6 +5,7 @@ use crate::fonts::{bold_font_family, SystemFont};
 use crate::media::{add_avatar_image, ImageCache};
 use crate::theme::{status_glyph, ThemePalette};
 use chrono::Local;
+use egui::emath::GuiRounding;
 use egui::{Color32, RichText, ScrollArea, Vec2};
 use fchat_bbcode::BBCodeParser;
 use fchat_core::{
@@ -532,9 +533,10 @@ pub(crate) fn show_centered_modal(
     let max_h = (screen.height() * 0.92)
         .min(screen.height() - 32.0)
         .max(180.0);
-    let modal_w = desired_size[0].min(max_w).max(280.0);
-    let modal_h = desired_size[1].min(max_h).max(140.0);
-    let modal_rect = egui::Rect::from_center_size(screen.center(), Vec2::new(modal_w, modal_h));
+    let modal_w = desired_size[0].min(max_w).max(280.0).round();
+    let modal_h = desired_size[1].min(max_h).max(140.0).round();
+    let modal_rect = egui::Rect::from_center_size(screen.center(), Vec2::new(modal_w, modal_h))
+        .round_ui();
     let title_str = title.into();
 
     egui::Area::new(egui::Id::new(("horizon_centered_modal", id_salt)))
@@ -556,52 +558,57 @@ pub(crate) fn show_centered_modal(
                 *open = false;
             }
 
-            let mut modal_ui = ui.new_child(egui::UiBuilder::new().max_rect(modal_rect));
-            modal_ui.set_clip_rect(modal_rect);
+            // Paint the modal container directly on the unclipped backdrop painter so the right
+            // and bottom borders/shadows are never clipped.
+            let shadow_rect = modal_rect.translate(Vec2::new(0.0, 6.0));
+            ui.painter().rect_filled(
+                shadow_rect,
+                10.0,
+                Color32::from_black_alpha(if palette.dark { 120 } else { 45 }),
+            );
+            ui.painter().rect(
+                modal_rect,
+                8.0,
+                palette.body_bg,
+                egui::Stroke::new(1.5_f32, palette.border),
+                egui::StrokeKind::Inside,
+            );
 
-            egui::Frame::new()
-                .fill(palette.body_bg)
-                .stroke(egui::Stroke::new(1.5_f32, palette.border))
-                .corner_radius(8.0)
-                .inner_margin(egui::Margin::same(12))
-                .show(&mut modal_ui, |ui| {
-                    let inner_size = Vec2::new(
-                        (modal_rect.width() - 24.0).max(200.0),
-                        (modal_rect.height() - 24.0).max(100.0),
-                    );
-                    ui.set_min_size(inner_size);
-                    ui.set_max_size(inner_size);
+            let inner_rect = modal_rect.shrink(14.0);
+            let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+            content_ui.set_clip_rect(inner_rect.expand(2.0));
 
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(&title_str)
-                                .strong()
-                                .size(15.5)
-                                .color(palette.text_primary),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .button(RichText::new("✕").strong())
-                                .on_hover_text("Close (Esc)")
-                                .clicked()
-                            {
-                                *open = false;
-                            }
-                        });
-                    });
-                    ui.separator();
-
-                    let body_h = ui.available_height().max(40.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(inner_size.x, body_h),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            ui.set_max_width(inner_size.x);
-                            ui.set_max_height(body_h);
-                            add_contents(ui);
-                        },
-                    );
+            let ui = &mut content_ui;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&title_str)
+                        .strong()
+                        .size(15.5)
+                        .color(palette.text_primary),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(RichText::new("✕").strong())
+                        .on_hover_text("Close (Esc)")
+                        .clicked()
+                    {
+                        *open = false;
+                    }
                 });
+            });
+            ui.separator();
+
+            let body_w = inner_rect.width().max(200.0);
+            let body_h = ui.available_height().max(40.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(body_w, body_h),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    ui.set_max_width(body_w);
+                    ui.set_max_height(body_h);
+                    add_contents(ui);
+                },
+            );
         });
 }
 
@@ -762,18 +769,30 @@ fn show_profile_viewer(
                 open = false;
             }
 
-            let mut modal_ui = ui.new_child(egui::UiBuilder::new().max_rect(modal_rect));
-            modal_ui.set_clip_rect(modal_rect);
+            let modal_rect = modal_rect.round_ui();
+            let shadow_rect = modal_rect.translate(Vec2::new(0.0, 6.0));
+            ui.painter().rect_filled(
+                shadow_rect,
+                10.0,
+                Color32::from_black_alpha(if palette.dark { 120 } else { 45 }),
+            );
+            ui.painter().rect(
+                modal_rect,
+                8.0,
+                palette.body_bg,
+                egui::Stroke::new(1.5_f32, palette.border),
+                egui::StrokeKind::Inside,
+            );
 
-            egui::Frame::new()
-                .fill(palette.body_bg)
-                .stroke(egui::Stroke::new(1.5_f32, palette.border))
-                .corner_radius(8.0)
-                .inner_margin(egui::Margin::same(12))
+            let inner_rect = modal_rect.shrink(14.0);
+            let mut modal_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+            modal_ui.set_clip_rect(inner_rect.expand(2.0));
+
+            egui::Frame::NONE
                 .show(&mut modal_ui, |ui| {
                     let inner_size = Vec2::new(
-                        (modal_rect.width() - 24.0).max(200.0),
-                        (modal_rect.height() - 24.0).max(160.0),
+                        inner_rect.width().max(200.0),
+                        inner_rect.height().max(160.0),
                     );
                     ui.set_min_size(inner_size);
                     ui.set_max_size(inner_size);
