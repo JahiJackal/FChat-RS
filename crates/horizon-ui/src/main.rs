@@ -10,6 +10,7 @@ mod fonts;
 mod friend_modal;
 mod hover_card;
 mod icons;
+mod login_view;
 mod media;
 mod media_ui;
 mod modals;

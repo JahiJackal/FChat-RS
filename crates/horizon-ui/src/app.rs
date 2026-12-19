@@ -13,6 +13,7 @@ use crate::icons::{
     header_icon_button, icon_text_button, paint_icon, toolbar_glyph_button, toolbar_icon_button,
     IconKind,
 };
+use crate::login_view::{render_login_view, LoginForm};
 use crate::media::{add_avatar_image, ImageCache};
 use crate::modals::{render_modals, ActiveModal, ModalAction, ModalStates};
 use crate::sidebar_list::{
@@ -137,16 +138,6 @@ enum BgResult {
         result: Result<Option<crate::updater::ReleaseInfo>, String>,
     },
     SiteCountsLoaded(Result<fchat_protocol::SiteNoteCounts, String>),
-}
-
-struct LoginForm {
-    account: String,
-    password: String,
-    host: String,
-    save_login: bool,
-    auto_login: bool,
-    logging_in: bool,
-    error: Option<String>,
 }
 
 enum TabMode {
@@ -2200,79 +2191,9 @@ impl eframe::App for HorizonApp {
         if is_login {
             egui::CentralPanel::default().show(ctx, |ui| {
                 if let TabMode::Login(form) = &mut self.tabs[active_idx].mode {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(60.0);
-                        egui::Frame::new()
-                            .fill(palette.panel_bg)
-                            .stroke(Stroke::new(1.0_f32, palette.border))
-                            .corner_radius(8.0)
-                            .inner_margin(egui::Margin::same(24))
-                            .show(ui, |ui| {
-                                ui.set_width(380.0);
-                                ui.heading(RichText::new("F-Chat RS — Native F-Chat Client").color(palette.text_primary));
-                                ui.label(RichText::new("Sign in with your F-List account").color(palette.text_muted));
-                                ui.add_space(12.0);
-
-                                ui.label("Account:");
-                                ui.add(egui::TextEdit::singleline(&mut form.account).desired_width(f32::INFINITY));
-                                ui.add_space(6.0);
-
-                                ui.label("Password:");
-                                let pw_resp = ui.add(
-                                    egui::TextEdit::singleline(&mut form.password)
-                                        .password(true)
-                                        .desired_width(f32::INFINITY),
-                                );
-                                if pw_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                    do_login = true;
-                                }
-                                ui.add_space(8.0);
-
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut form.save_login, "Save Login");
-                                    ui.checkbox(&mut form.auto_login, "Auto-Login");
-                                });
-
-                                ui.collapsing("Advanced Server Settings", |ui| {
-                                    ui.label("WebSocket Server URL:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::TextEdit::singleline(&mut form.host).desired_width(270.0));
-                                        if ui.button("Reset").clicked() {
-                                            form.host = DEFAULT_WS_URL.to_string();
-                                        }
-                                    });
-                                });
-
-                                if let Some(err) = &form.error {
-                                    ui.add_space(6.0);
-                                    ui.colored_label(palette.danger, err);
-                                }
-
-                                ui.add_space(12.0);
-                                ui.horizontal(|ui| {
-                                    if form.logging_in {
-                                        ui.spinner();
-                                        ui.label("Authenticating with F-List...");
-                                    } else if ui
-                                        .add(
-                                            egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE))
-                                                .fill(palette.accent)
-                                                .min_size(Vec2::new(120.0, 32.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        do_login = true;
-                                    }
-                                    if ui.button("📜 Offline Logs").clicked() {
-                                        self.modals.active = ActiveModal::LogViewer;
-                                    }
-                                    if ui.button("📦 Backups").clicked() {
-                                        self.modals.backup_inventory_loaded = false;
-                                        self.modals.active = ActiveModal::ImportBackup;
-                                    }
-                                });
-                            });
-                    });
+                    if render_login_view(ui, form, &palette) {
+                        do_login = true;
+                    }
                 }
             });
         } else if is_char_select {
