@@ -318,7 +318,12 @@ pub fn show_log_viewer_modal(
                                                     ));
                                                 }
                                             } else {
-                                                ui.add_space(32.0);
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    egui::Vec2::splat(32.0),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter()
+                                                    .rect_filled(rect, 5.0, palette.panel_bg);
                                             }
                                         }
                                         ui.vertical(|ui| {

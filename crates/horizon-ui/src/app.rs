@@ -5524,7 +5524,16 @@ fn render_chat_message_group(
                                         actions.push(ModalAction::OpenUserMenu(first.sender.clone()));
                                     }
                                 } else {
-                                    ui.add_space(36.0);
+                                    // Reserve exact 36x36 box while loading so short messages never change height
+                                    let (rect, resp) =
+                                        ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                                    ui.painter().rect_filled(rect, 5.0, palette.panel_bg);
+                                    check_character_hover(ui, &resp, &first.sender);
+                                    if resp.clicked() {
+                                        actions.push(ModalAction::OpenProfile(first.sender.clone()));
+                                    } else if resp.secondary_clicked() {
+                                        actions.push(ModalAction::OpenUserMenu(first.sender.clone()));
+                                    }
                                 }
                             }
 

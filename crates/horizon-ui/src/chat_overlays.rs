@@ -78,7 +78,9 @@ impl ScrollAnchorTracker {
             if delta.abs() > 0.5 {
                 state.offset.y = (state.offset.y + delta).max(0.0);
                 state.store(ctx, scroll_id);
-                ctx.request_repaint();
+                // Discard the jumped pass and re-run immediately in the same frame so the
+                // compensated scroll position is presented with zero 1-frame flicker/jump.
+                ctx.request_discard("scroll anchor compensation");
                 // Keep anchored to the same message at its new relative Y
                 if let Some(prev) = self.prev {
                     ctx.data_mut(|d| {

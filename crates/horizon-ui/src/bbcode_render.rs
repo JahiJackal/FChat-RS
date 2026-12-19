@@ -885,16 +885,18 @@ fn render_nodes(
                         *action = Some(BBCodeAction::RightClickUser(name.clone()));
                     }
                 } else {
-                    let resp = ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("[icon:{name}]"))
-                                .small()
-                                .color(rctx.palette.text_muted),
-                        )
-                        .selectable(false),
-                    );
+                    // Reserve exact 40x40 box while loading so the line height & wrap never jump when the icon arrives
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+                    ui.painter().rect_filled(rect, 4.0, rctx.palette.panel_bg);
+                    let resp = resp.on_hover_text(format!("Loading [icon]{name}[/icon]"));
+                    check_character_hover(ui, &resp, name);
+                    if resp.clicked() {
+                        *action = Some(BBCodeAction::LeftClickUser(name.clone()));
+                    } else if resp.secondary_clicked() {
+                        *action = Some(BBCodeAction::RightClickUser(name.clone()));
+                    }
                     atoms.push(SelectableAtom::Atomic {
-                        rect: resp.rect,
+                        rect,
                         bbcode: format!("[icon]{name}[/icon]"),
                     });
                 }
