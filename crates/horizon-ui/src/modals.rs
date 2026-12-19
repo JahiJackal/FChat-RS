@@ -846,10 +846,12 @@ fn show_profile_viewer(
                             modals.profile_guestbook.invalidate();
                             actions.push(ModalAction::FetchProfile(target.clone()));
                         }
+                        ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!("Profile: {target}"))
+                            RichText::new(&target)
                                 .family(bold_font_family())
-                                .size(general.font_size + 2.0)
+                                .strong()
+                                .size(general.font_size + 4.0)
                                 .color(palette.text_primary),
                         );
 
