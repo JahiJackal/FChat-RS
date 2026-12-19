@@ -847,12 +847,31 @@ fn show_profile_viewer(
                             actions.push(ModalAction::FetchProfile(target.clone()));
                         }
                         ui.add_space(4.0);
+                        let header_gender = session
+                            .as_deref()
+                            .and_then(|s| s.get_character(&target))
+                            .map(|c| c.effective_gender())
+                            .unwrap_or(Gender::None);
+                        let header_name_col = if let Some(cc) =
+                            images.effective_name_color_override(&target)
+                        {
+                            palette.character_name_color(
+                                header_gender,
+                                Some(cc),
+                                general.colorblind_mode,
+                                general.show_horizon_name_colors,
+                            )
+                        } else if header_gender != Gender::None {
+                            palette.gender_color(header_gender, general.colorblind_mode)
+                        } else {
+                            palette.text_primary
+                        };
                         ui.label(
                             RichText::new(&target)
                                 .family(bold_font_family())
                                 .strong()
                                 .size(general.font_size + 4.0)
-                                .color(palette.text_primary),
+                                .color(header_name_col),
                         );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -930,30 +949,14 @@ fn show_profile_viewer(
                                         let online_char = session
                                             .as_deref()
                                             .and_then(|s| s.get_character(&prof.name));
-                                        let char_gender = online_char
-                                            .map(|c| c.effective_gender())
-                                            .unwrap_or(Gender::None);
                                         let char_status = online_char
                                             .map(|c| c.status)
                                             .unwrap_or(Status::Offline);
-                                        let name_col = if let Some(cc) =
-                                            images.effective_name_color_override(&prof.name)
-                                        {
-                                            palette.character_name_color(
-                                                char_gender,
-                                                Some(cc),
-                                                general.colorblind_mode,
-                                                general.show_horizon_name_colors,
-                                            )
-                                        } else if char_gender != Gender::None {
-                                            palette.gender_color(char_gender, general.colorblind_mode)
-                                        } else {
-                                            palette.text_primary
-                                        };
 
-                                        // Centered profile avatar (fixed width 104px, proportional height so tall custom portraits extend naturally)
+                                        // Centered large profile avatar (fills sidebar width cleanly, proportional height for tall portraits)
                                         ui.vertical_centered(|ui| {
-                                            let av_w = 104.0_f32;
+                                            let av_w =
+                                                (ui.available_width() - 8.0).clamp(136.0, 184.0);
                                             let av_loaded =
                                                 images.get_or_load_avatar(ui.ctx(), &prof.name);
                                             let av_dims = av_loaded
@@ -995,14 +998,8 @@ fn show_profile_viewer(
                                                     palette.status_color(char_status),
                                                 );
                                             }
-                                            ui.add_space(6.0);
-                                            ui.label(
-                                                RichText::new(&prof.name)
-                                                    .family(bold_font_family())
-                                                    .size((general.font_size + 2.5).clamp(15.0, 22.0))
-                                                    .color(name_col),
-                                            );
                                             if !prof.custom_title.is_empty() {
+                                                ui.add_space(6.0);
                                                 ui.label(
                                                     RichText::new(&prof.custom_title)
                                                         .small()
@@ -1011,6 +1008,9 @@ fn show_profile_viewer(
                                                 );
                                             }
                                             if char_status != Status::Offline {
+                                                if prof.custom_title.is_empty() {
+                                                    ui.add_space(6.0);
+                                                }
                                                 ui.label(
                                                     RichText::new(format!(
                                                         "{} {}",
