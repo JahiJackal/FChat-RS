@@ -135,8 +135,9 @@ pub fn fit_media_size(orig: [u32; 2], max_w: f32, max_h: f32) -> egui::Vec2 {
     egui::Vec2::new((w * scale).max(24.0), (h * scale).max(24.0))
 }
 
-/// Render a square character avatar with `object-fit: cover` UV cropping so non-square
-/// Horizon Portraits (tall art or wide videos) fill the slot cleanly without distortion.
+/// Render a character avatar fitted cleanly inside a square `display_size x display_size` slot
+/// using `object-fit: contain` so non-square Horizon Portraits show the entire image without
+/// cropping or distortion while keeping UI layout slots uniform.
 pub fn add_avatar_image(
     ui: &mut egui::Ui,
     tex: &TextureHandle,
@@ -147,25 +148,25 @@ pub fn add_avatar_image(
 ) -> egui::Response {
     let w = (tex_size[0].max(1)) as f32;
     let h = (tex_size[1].max(1)) as f32;
-    let uv = if (w - h).abs() < 1.0 {
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
-    } else if w > h {
-        // Wide image/video: center-crop horizontally
-        let span = h / w;
-        let x0 = (1.0 - span) * 0.5;
-        egui::Rect::from_min_max(egui::pos2(x0, 0.0), egui::pos2(x0 + span, 1.0))
-    } else {
-        // Tall character portrait: bias slightly toward upper third so heads/faces stay framed
-        let span = w / h;
-        let y0 = (1.0 - span) * 0.25;
-        egui::Rect::from_min_max(egui::pos2(0.0, y0), egui::pos2(1.0, y0 + span))
-    };
-    ui.add(
-        egui::Image::new((tex.id(), egui::Vec2::splat(display_size)))
-            .uv(uv)
-            .corner_radius(corner_radius)
-            .sense(sense),
-    )
+    let scale = display_size / w.max(h);
+    let draw_size = egui::Vec2::new((w * scale).max(1.0), (h * scale).max(1.0));
+
+    let (slot_rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(display_size), sense);
+    let img_rect = egui::Rect::from_center_size(slot_rect.center(), draw_size);
+    egui::Image::new((tex.id(), draw_size))
+        .corner_radius(corner_radius)
+        .paint_at(ui, img_rect);
+    resp
+}
+
+/// Compute the display dimensions for a profile sidebar avatar: keeps the exact normal width
+/// `base_width` and scales height proportionally so tall custom portraits grow vertically and
+/// push the sidebar down without distortion or cropping.
+pub fn profile_avatar_display_size(tex_size: [u32; 2], base_width: f32) -> egui::Vec2 {
+    let w = (tex_size[0].max(1)) as f32;
+    let h = (tex_size[1].max(1)) as f32;
+    let aspect_h = (base_width * (h / w)).clamp(base_width * 0.35, base_width * 2.5);
+    egui::Vec2::new(base_width, aspect_h)
 }
 
 /// Asynchronous two-tier (LRU RAM + persistent disk) image & video cache.

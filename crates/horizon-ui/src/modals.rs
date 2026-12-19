@@ -949,27 +949,27 @@ fn show_profile_viewer(
                                             palette.text_primary
                                         };
 
-                                        // Centered 104x104 avatar with corner status dot
+                                        // Centered profile avatar (fixed width 104px, proportional height so tall custom portraits extend naturally)
                                         ui.vertical_centered(|ui| {
-                                            let av_sz = 104.0_f32;
+                                            let av_w = 104.0_f32;
+                                            let av_loaded =
+                                                images.get_or_load_avatar(ui.ctx(), &prof.name);
+                                            let av_dims = av_loaded
+                                                .as_ref()
+                                                .map(|(_, sz)| {
+                                                    crate::media::profile_avatar_display_size(
+                                                        *sz, av_w,
+                                                    )
+                                                })
+                                                .unwrap_or_else(|| Vec2::splat(av_w));
                                             let (av_rect, _) = ui.allocate_exact_size(
-                                                Vec2::splat(av_sz),
+                                                av_dims,
                                                 egui::Sense::empty(),
                                             );
-                                            if let Some((tex, sz)) =
-                                                images.get_or_load_avatar(ui.ctx(), &prof.name)
-                                            {
-                                                let mut av_ui = ui.new_child(
-                                                    egui::UiBuilder::new().max_rect(av_rect),
-                                                );
-                                                add_avatar_image(
-                                                    &mut av_ui,
-                                                    &tex,
-                                                    sz,
-                                                    av_sz,
-                                                    8.0,
-                                                    egui::Sense::empty(),
-                                                );
+                                            if let Some((tex, _)) = av_loaded {
+                                                egui::Image::new((tex.id(), av_dims))
+                                                    .corner_radius(8.0)
+                                                    .paint_at(ui, av_rect);
                                             } else {
                                                 ui.painter().rect_filled(
                                                     av_rect,
