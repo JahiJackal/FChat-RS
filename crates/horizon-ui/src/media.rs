@@ -161,12 +161,20 @@ pub fn add_avatar_image(
 
 /// Compute the display dimensions for a profile sidebar avatar: keeps the exact normal width
 /// `base_width` and scales height proportionally so tall custom portraits grow vertically and
-/// push the sidebar down without distortion or cropping.
+/// push the sidebar down. If an extreme portrait exceeds `max_h`, scales both width and height
+/// together so the aspect ratio is never distorted.
 pub fn profile_avatar_display_size(tex_size: [u32; 2], base_width: f32) -> egui::Vec2 {
     let w = (tex_size[0].max(1)) as f32;
     let h = (tex_size[1].max(1)) as f32;
-    let aspect_h = (base_width * (h / w)).clamp(base_width * 0.35, base_width * 2.5);
-    egui::Vec2::new(base_width, aspect_h)
+    let max_h = base_width * 4.5;
+    let mut disp_w = base_width;
+    let mut disp_h = base_width * (h / w);
+    if disp_h > max_h {
+        let scale = max_h / disp_h;
+        disp_w *= scale;
+        disp_h = max_h;
+    }
+    egui::Vec2::new(disp_w.max(1.0), disp_h.max(1.0))
 }
 
 /// Asynchronous two-tier (LRU RAM + persistent disk) image & video cache.
