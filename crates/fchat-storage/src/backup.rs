@@ -29,6 +29,28 @@ pub enum BackupError {
     NotAHorizonBackup,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HorizonManifestIncludes {
+    #[serde(rename = "generalSettings", default)]
+    pub general_settings: bool,
+    #[serde(default)]
+    pub logs: bool,
+    #[serde(default)]
+    pub drafts: bool,
+    #[serde(rename = "characterSettings", default)]
+    pub character_settings: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub eicons: bool,
+    #[serde(default)]
+    pub recents: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(rename = "jsonLogs", default)]
+    pub json_logs: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HorizonManifest {
     pub version: u32,
@@ -39,7 +61,9 @@ pub struct HorizonManifest {
     pub expected_files: usize,
     #[serde(default)]
     pub characters: Vec<String>,
-    #[serde(rename = "logDirectory")]
+    #[serde(default)]
+    pub includes: HorizonManifestIncludes,
+    #[serde(rename = "logDirectory", skip_serializing_if = "Option::is_none")]
     pub log_directory: Option<String>,
 }
 
@@ -344,6 +368,22 @@ pub fn import_horizon_backup(
 
     let mut imported_chars: HashSet<String> = HashSet::new();
     let mut modified_char_settings: HashMap<String, crate::CharacterSettings> = HashMap::new();
+    let mut has_native_general = false;
+    let mut native_char_settings_present: HashSet<String> = HashSet::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            if let Some(norm) = normalize_zip_path(entry.name()) {
+                if norm == "fchat_rs_general_settings.json" {
+                    has_native_general = true;
+                } else if let Some(rest) = norm.strip_prefix("characters/") {
+                    let mut parts = rest.splitn(3, '/');
+                    if let (Some(ch), Some("fchat_rs_settings.json")) = (parts.next(), parts.next()) {
+                        native_char_settings_present.insert(ch.to_string());
+                    }
+                }
+            }
+        }
+    }
 
     // Second pass: extract logs and settings
     for i in 0..archive.len() {
@@ -371,7 +411,7 @@ pub fn import_horizon_backup(
             continue;
         }
 
-        if norm == "settings" && options.include_general_settings {
+        if norm == "settings" && options.include_general_settings && !has_native_general {
             let mut s = String::new();
             if entry.read_to_string(&mut s).is_ok() {
                 if let Ok(val) = serde_json::from_str::<Value>(&s) {
@@ -523,7 +563,7 @@ pub fn import_horizon_backup(
                     }
                 }
             }
-            "settings" => {
+            "settings" if !native_char_settings_present.contains(char_name) => {
                 let mut s = String::new();
                 if entry.read_to_string(&mut s).is_err() {
                     continue;
@@ -1091,8 +1131,44 @@ pub fn export_backup(
         let mut total_files = 0usize;
         let mut log_files_exported = 0usize;
         let mut exported_chars: Vec<String> = Vec::new();
+        let mut wrote_pinned = false;
+        let mut wrote_eicons = false;
+        let mut wrote_recents = false;
+        let mut wrote_hidden = false;
+        let mut wrote_char_settings = false;
 
         if options.include_general_settings {
+            // 1. Horizon-compatible root `settings` file
+            let horizon_general = serde_json::json!({
+                "account": general.account,
+                "host": general.host,
+                "use12HourTime": general.use_12_hour_time,
+                "showSeconds": general.show_seconds,
+                "enterSend": general.enter_send,
+                "playSound": general.play_sound,
+                "soundVolume": general.sound_volume,
+                "notifications": general.desktop_notifications,
+                "alwaysNotify": general.always_notify,
+                "highlight": general.highlight_self,
+                "highlightWords": general.highlight_words,
+                "disallowedTags": general.disallowed_tags,
+                "logMessages": general.log_messages,
+                "logChannels": general.log_channels,
+                "logAds": general.log_ads,
+                "eventMessages": general.event_messages_in_active_tab,
+                "showAvatars": general.show_avatars,
+                "animatedEicons": general.animated_eicons,
+                "fontSize": general.font_size,
+                "idleTimer": general.idle_timer_minutes,
+                "horizonShowCustomCharacterColors": general.show_horizon_name_colors,
+                "horizonShowCustomAvatars": general.show_horizon_portraits,
+            });
+            if let Ok(json) = serde_json::to_vec_pretty(&horizon_general) {
+                zw.start_file("settings", zip_opts)?;
+                zw.write_all(&json)?;
+                total_files += 1;
+            }
+            // 2. Lossless F-Chat RS native general settings (ignored by Horizon, used by F-Chat RS)
             if let Ok(json) = serde_json::to_vec_pretty(general) {
                 zw.start_file("fchat_rs_general_settings.json", zip_opts)?;
                 zw.write_all(&json)?;
@@ -1112,6 +1188,149 @@ pub fn export_backup(
                     .join(crate::safe_path_component(ch))
                     .join("character_settings.json");
                 if cs_path.is_file() {
+                    let cs = settings_store.load_character(ch);
+
+                    // Write Horizon-compatible per-character settings files
+                    let pinned_val = serde_json::json!({
+                        "channels": cs.pinned_channels,
+                        "private": cs.pinned_private,
+                    });
+                    if let Ok(b) = serde_json::to_vec_pretty(&pinned_val) {
+                        zw.start_file(format!("characters/{ch}/settings/pinned"), zip_opts)?;
+                        zw.write_all(&b)?;
+                        total_files += 1;
+                        wrote_pinned = true;
+                        ch_had_data = true;
+                    }
+                    if !cs.favorite_eicons.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.favorite_eicons) {
+                            zw.start_file(
+                                format!("characters/{ch}/settings/favoriteEIcons"),
+                                zip_opts,
+                            )?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_eicons = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.recent_private.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.recent_private) {
+                            zw.start_file(format!("characters/{ch}/settings/recent"), zip_opts)?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_recents = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.recent_channels.is_empty() {
+                        let rec_chans: Vec<Value> = cs
+                            .recent_channels
+                            .iter()
+                            .map(|(id, name)| serde_json::json!({ "channel": id, "name": name }))
+                            .collect();
+                        if let Ok(b) = serde_json::to_vec_pretty(&rec_chans) {
+                            zw.start_file(
+                                format!("characters/{ch}/settings/recentChannels"),
+                                zip_opts,
+                            )?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_recents = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.hidden_users.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.hidden_users) {
+                            zw.start_file(
+                                format!("characters/{ch}/settings/hiddenUsers"),
+                                zip_opts,
+                            )?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_hidden = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.ads.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.ads) {
+                            zw.start_file(format!("characters/{ch}/settings/ads"), zip_opts)?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_char_settings = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.channel_groups.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.channel_groups) {
+                            zw.start_file(
+                                format!("characters/{ch}/settings/channelGroups"),
+                                zip_opts,
+                            )?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_char_settings = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.channel_modes.is_empty() {
+                        let modes: BTreeMap<&String, &str> = cs
+                            .channel_modes
+                            .iter()
+                            .map(|(k, v)| {
+                                let s = match v {
+                                    ChannelMode::Chat => "chat",
+                                    ChannelMode::Ads => "ads",
+                                    ChannelMode::Both => "both",
+                                };
+                                (k, s)
+                            })
+                            .collect();
+                        if let Ok(b) = serde_json::to_vec_pretty(&modes) {
+                            zw.start_file(format!("characters/{ch}/settings/modes"), zip_opts)?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_char_settings = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.status_history.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.status_history) {
+                            zw.start_file(
+                                format!("characters/{ch}/settings/statusHistory"),
+                                zip_opts,
+                            )?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_char_settings = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    if !cs.status_pins.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&cs.status_pins) {
+                            zw.start_file(
+                                format!("characters/{ch}/settings/statusPins"),
+                                zip_opts,
+                            )?;
+                            zw.write_all(&b)?;
+                            total_files += 1;
+                            wrote_char_settings = true;
+                            ch_had_data = true;
+                        }
+                    }
+                    let char_generic = serde_json::json!({
+                        "highlightWords": cs.highlight_words,
+                        "horizonHighlightUsers": cs.highlight_users,
+                    });
+                    if let Ok(b) = serde_json::to_vec_pretty(&char_generic) {
+                        zw.start_file(format!("characters/{ch}/settings/settings"), zip_opts)?;
+                        zw.write_all(&b)?;
+                        total_files += 1;
+                        wrote_char_settings = true;
+                        ch_had_data = true;
+                    }
+
+                    // Lossless F-Chat RS character settings (ignored by Horizon, used by F-Chat RS)
                     if let Ok(bytes) = std::fs::read(&cs_path) {
                         zw.start_file(format!("characters/{ch}/fchat_rs_settings.json"), zip_opts)?;
                         zw.write_all(&bytes)?;
@@ -1156,12 +1375,24 @@ pub fn export_backup(
             }
         }
 
+        // Write Horizon v2-compliant manifest (`app: "horizon"`, `includes`, `expectedFiles` = non-manifest count)
         let manifest = HorizonManifest {
             version: 2,
             created_at: Utc::now().to_rfc3339(),
-            app: "fchat-rs".to_string(),
-            expected_files: total_files + 1,
+            app: "horizon".to_string(),
+            expected_files: total_files,
             characters: exported_chars.clone(),
+            includes: HorizonManifestIncludes {
+                general_settings: options.include_general_settings,
+                logs: options.include_logs && log_files_exported > 0,
+                drafts: false,
+                character_settings: wrote_char_settings,
+                pinned: wrote_pinned,
+                eicons: wrote_eicons,
+                recents: wrote_recents,
+                hidden: wrote_hidden,
+                json_logs: false,
+            },
             log_directory: None,
         };
         if let Ok(m_json) = serde_json::to_vec_pretty(&manifest) {
@@ -1464,11 +1695,30 @@ mod tests {
         assert_eq!(exp_rep.log_files_exported, 1);
         assert!(exp_rep.archive_bytes > 0);
 
-        // Inspect & import into a fresh data dir
+        // Inspect & verify Horizon v2 manifest + entries + import into a fresh data dir
         let insp = inspect_horizon_backup(&export_zip).unwrap();
-        assert_eq!(insp.manifest.as_ref().unwrap().app, "fchat-rs");
+        let manifest = insp.manifest.as_ref().unwrap();
+        assert_eq!(manifest.app, "horizon");
+        assert_eq!(manifest.version, 2);
+        assert!(manifest.includes.general_settings);
+        assert!(manifest.includes.logs);
+        assert!(manifest.includes.pinned);
+        assert!(manifest.includes.eicons);
+        assert!(!manifest.includes.json_logs);
         assert!(insp.has_general_settings);
         assert_eq!(insp.characters.len(), 1);
+
+        // Verify Horizon-required entries exist directly inside the ZIP
+        {
+            let f = File::open(&export_zip).unwrap();
+            let mut za = ZipArchive::new(f).unwrap();
+            assert!(za.by_name("manifest.json").is_ok());
+            assert!(za.by_name("settings").is_ok());
+            assert!(za.by_name("characters/Nova/settings/pinned").is_ok());
+            assert!(za.by_name("characters/Nova/settings/favoriteEIcons").is_ok());
+            assert!(za.by_name("characters/Nova/logs/#frontpage").is_ok());
+            assert!(za.by_name("characters/Nova/logs/#frontpage.idx").is_ok());
+        }
 
         let dst_logs = LogStore::new(&dst_data);
         let dst_settings = SettingsStore::new(&dst_data);
