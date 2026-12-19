@@ -4,6 +4,41 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-19
+
+### Added
+- **Import, Export & Automated Backups Center (`backup_modal.rs`, `fchat-storage/src/backup.rs`)**:
+  - Dedicated Settings-style sidebar modal (**Import**, **Export**, **Automated Backups**) accessible from the top bar **Backups** button and **Settings → Logging & Idle**.
+  - **100% two-way Horizon v2 compatibility**: exported and automated `.zip` archives include Horizon's exact `manifest.json` (`app: "horizon"`, `includes`, `expectedFiles`), root `settings`, per-character `settings/*` files, and binary `logs/<key>` + `.idx` alongside lossless F-Chat RS native settings.
+  - **Automated Backup Scheduler**: configurable backup frequency (`Off`, `Every 6 hours`, `Daily`, `Every 3 days`, `Weekly`, `Monthly`), custom backup folder, automatic retention pruning (`1–50` backups), immediate **Back Up Now** trigger, and one-click **Inspect & Restore** from the recent backups list.
+- **Multi-Language Spellcheck Dictionaries (`spellcheck.rs`, `settings_modal.rs`)**:
+  - Added a **Spellcheck Languages** section under **Settings → Chat & BBCode** with a direct link to LibreOffice's Hunspell dictionaries, a **+ Add Dictionary (.dic / .aff)...** file picker (auto-pairs sibling `.dic`/`.aff`, supports UTF-8 & Latin-1, and copies into the app's `dictionaries/` folder), and per-language enable/disable toggles alongside built-in **English (US)**.
+- **Date Dividers & Non-Today Timestamps (`chat_overlays.rs`)**:
+  - Groups (channels) and DMs now render centered date divider pills (`Today`, `Yesterday`, or full calendar date) whenever messages cross a date boundary, and consecutive messages no longer fuse across midnight.
+  - Messages from earlier dates automatically include the date in their timestamp across both Modern and Classic layouts.
+
+### Changed
+- **Newest-Visible-First Media Fetch Prioritization (`media.rs`)**:
+  - `ImageCache` now queues uncached avatars, eicons, and embeds with viewport-aware priorities so the newest visible messages in ad-heavy channels load first, moving upward through the viewport before fetching off-screen history.
+- **Redesigned Login Screen (`login_view.rs`)**:
+  - Extracted the login screen into a clean, centered elevated card matching the rest of the app and removed the redundant Offline Logs and Backups buttons (already available in the top bar).
+- **Profile Screen Button Layout**:
+  - Moved the **Refresh (`↻`)** button beside the `◀` / `▶` navigation arrows, moved **Open on Browser** next to the top-right `✕` close button, and placed **Bookmark** + **Friend** on the opposite end of the `Overview` / `Info` / `Images` tab bar.
+- **Top Bar**: Renamed the top bar **Import Backup** button to **Backups**.
+
+### Fixed
+- **Spellcheck Word-Completion Timing**:
+  - Misspelled words are no longer underlined red while you are still typing or editing them; they are flagged immediately once finished with a space, punctuation, newline, or after moving the cursor away.
+- **Modal Right & Bottom Edge Clipping**:
+  - Fixed `show_centered_modal` and the Profile modal so borders, drop shadows, and interior content never clip on the right or bottom edges.
+- **Ad-Channel Scroll Stability**:
+  - Locked inner feed width (`ScrollBarVisibility::AlwaysVisible`) and added pixel-locked `ScrollAnchorTracker` anchoring so loading eicons and long BBCode ads no longer cause scroll position jank.
+- **Character Select & Top Tab Clickability**:
+  - Extracted `char_select.rs` so each character card is one full-area clickable button with `.selectable(false)` and `StrokeKind::Inside` borders (eliminating the 1–2px hover shift).
+  - Made the entire top character tab (including avatar and padding) clickable to switch tabs while keeping the `×` close button layered cleanly on top in hit-testing.
+
+---
+
 ## [0.7.0] - 2026-12-18
 
 ### Added
