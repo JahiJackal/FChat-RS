@@ -2156,12 +2156,12 @@ impl eframe::App for HorizonApp {
                         if icon_text_button(
                             ui,
                             IconKind::ImportBox,
-                            "Import Backup",
+                            "Backups",
                             palette.text_muted,
                             palette.panel_bg,
                             palette.text_primary,
                         )
-                        .on_hover_text("Import Horizon .zip Backup")
+                        .on_hover_text("Import, Export & Automated Backups")
                         .clicked()
                         {
                             open_import_req = true;

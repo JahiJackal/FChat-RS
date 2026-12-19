@@ -1,13 +1,20 @@
 //! Dedicated Import, Export & Automated Backup modal (`ActiveModal::ImportBackup`).
 
+use crate::fonts::bold_font_family;
 use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
 use crate::theme::ThemePalette;
 use chrono::{Local, TimeZone};
-use egui::{Color32, RichText, ScrollArea, Stroke, Vec2};
+use egui::{Color32, RichText, ScrollArea, Sense, Stroke, Vec2};
 use fchat_storage::{
     default_data_dir, AutoBackupFrequency, BackupExportOptions, GeneralSettings,
 };
 use std::path::PathBuf;
+
+const BACKUP_CATEGORIES: &[(usize, &str)] = &[
+    (0, "Import"),
+    (1, "Export"),
+    (2, "Automated Backups"),
+];
 
 fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -50,64 +57,151 @@ pub fn show_backup_center_modal(
     show_centered_modal(
         ctx,
         "backup_center_modal",
-        "Import, Export & Backups",
-        [740.0, 580.0],
+        "Backups",
+        [820.0, 580.0],
         palette,
         &mut open,
         |ui| {
-            // Top segmented tab bar
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let tabs = [
-                    (0usize, "📥 Import"),
-                    (1usize, "📤 Export"),
-                    (2usize, "⏱ Automated Backups"),
-                ];
-                for (idx, label) in tabs {
-                    let active = modals.backup_tab == idx;
-                    let btn = egui::Button::new(
-                        RichText::new(label)
-                            .strong()
-                            .color(if active {
-                                Color32::WHITE
-                            } else {
-                                palette.text_primary
-                            }),
-                    )
-                    .fill(if active {
-                        palette.accent
-                    } else {
-                        palette.panel_bg
-                    })
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if active {
-                            palette.accent_hover
-                        } else {
-                            palette.border
-                        },
-                    ))
-                    .corner_radius(6.0)
-                    .min_size(Vec2::new(130.0, 28.0));
-                    if ui.add(btn).clicked() {
-                        modals.backup_tab = idx;
-                        if idx == 1 || idx == 2 {
-                            actions.push(ModalAction::RefreshBackupInventory);
-                        }
-                    }
-                }
+            let total_w = ui.available_width();
+            let total_h = ui.available_height();
+            let body_h = (total_h - 6.0).max(260.0);
+            let sidebar_w = 195.0_f32.min(total_w * 0.28).max(150.0);
+            let gap = 12.0_f32;
+            let right_w = (total_w - sidebar_w - gap).max(340.0);
+
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+
+                // ─── LEFT CATEGORY SIDEBAR (matches Settings modal) ────────
+                ui.allocate_ui_with_layout(
+                    Vec2::new(sidebar_w, body_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(palette.sidebar_bg)
+                            .stroke(Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(sidebar_w - 16.0);
+                                ui.set_min_height(body_h - 16.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    for &(idx, label) in BACKUP_CATEGORIES {
+                                        let active = modals.backup_tab == idx;
+                                        let btn_w = ui.available_width();
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(btn_w, 34.0),
+                                            Sense::click(),
+                                        );
+                                        let fill = if active {
+                                            palette.accent
+                                        } else if resp.hovered() {
+                                            palette.panel_bg
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
+                                        if fill != Color32::TRANSPARENT {
+                                            ui.painter().rect_filled(rect, 7.0, fill);
+                                        }
+                                        if active {
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                7.0,
+                                                Stroke::new(1.0_f32, palette.accent_hover),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        let text_col = if active {
+                                            Color32::WHITE
+                                        } else if resp.hovered() {
+                                            palette.text_primary
+                                        } else {
+                                            palette.text_muted
+                                        };
+                                        let font = if active {
+                                            egui::FontId::new(13.5, bold_font_family())
+                                        } else {
+                                            egui::FontId::proportional(13.5)
+                                        };
+                                        let galley = ui.painter().layout_no_wrap(
+                                            label.to_string(),
+                                            font,
+                                            text_col,
+                                        );
+                                        let text_pos = egui::pos2(
+                                            rect.min.x + 12.0,
+                                            rect.center().y - galley.size().y * 0.5,
+                                        );
+                                        ui.painter().galley(text_pos, galley, text_col);
+                                        if resp.clicked() {
+                                            modals.backup_tab = idx;
+                                            if idx == 1 || idx == 2 {
+                                                actions.push(ModalAction::RefreshBackupInventory);
+                                            }
+                                        }
+                                    }
+
+                                    ui.with_layout(
+                                        egui::Layout::bottom_up(egui::Align::LEFT),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new("Horizon v2 compatible")
+                                                    .small()
+                                                    .color(palette.text_muted),
+                                            );
+                                        },
+                                    );
+                                });
+                            });
+                    },
+                );
+
+                // ─── RIGHT CONTENT PANE ────────────────────────────────────
+                ui.allocate_ui_with_layout(
+                    Vec2::new(right_w, body_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        let cat_title = BACKUP_CATEGORIES
+                            .iter()
+                            .find(|(i, _)| *i == modals.backup_tab)
+                            .map(|(_, l)| *l)
+                            .unwrap_or("Backups");
+                        ui.label(
+                            RichText::new(cat_title)
+                                .family(bold_font_family())
+                                .size(16.0)
+                                .color(palette.text_primary),
+                        );
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        let scroll_reserve = ui.spacing().scroll.bar_width
+                            + ui.spacing().scroll.bar_inner_margin
+                            + ui.spacing().scroll.bar_outer_margin
+                            + 6.0;
+                        let content_w = (right_w - scroll_reserve).max(300.0);
+                        let scroll_h = (body_h - 38.0).max(200.0);
+
+                        ScrollArea::vertical()
+                            .id_salt(("backup_content_scroll", modals.backup_tab))
+                            .max_height(scroll_h)
+                            .show(ui, |ui| {
+                                ui.set_width(content_w);
+                                ui.spacing_mut().item_spacing.y = 5.0;
+                                match modals.backup_tab {
+                                    0 => render_import_tab(ui, modals, palette, actions),
+                                    1 => render_export_tab(ui, modals, palette, actions),
+                                    2 => render_auto_backup_tab(
+                                        ui, modals, general, palette, actions,
+                                    ),
+                                    _ => {}
+                                }
+                            });
+                    },
+                );
             });
-
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(4.0);
-
-            match modals.backup_tab {
-                0 => render_import_tab(ui, modals, palette, actions),
-                1 => render_export_tab(ui, modals, palette, actions),
-                2 => render_auto_backup_tab(ui, modals, general, palette, actions),
-                _ => {}
-            }
         },
     );
 
@@ -132,11 +226,12 @@ fn render_import_tab(
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
+        let input_w = (ui.available_width() - 170.0).max(200.0);
         ui.add_enabled(
             !modals.backup_in_progress,
             egui::TextEdit::singleline(&mut modals.backup_path_input)
                 .hint_text("/path/to/fchat-rs-backup.zip or horizon-export.zip")
-                .desired_width(450.0),
+                .desired_width(input_w),
         );
         if ui
             .add_enabled(!modals.backup_in_progress, egui::Button::new("📂 Browse..."))
