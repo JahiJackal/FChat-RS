@@ -5,32 +5,240 @@ use crate::bbcode_render::is_pasteable_url;
 use crate::theme::ThemePalette;
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::{Color32, FontId, RichText, Stroke};
+use fchat_storage::SpellcheckLanguage;
 use spellbook::Dictionary;
-use std::sync::{Arc, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
 const EN_US_AFF: &str = include_str!("../../../assets/dict/en_US.aff");
 const EN_US_DIC: &str = include_str!("../../../assets/dict/en_US.dic");
 
-static DICT_CELL: OnceLock<Arc<Dictionary>> = OnceLock::new();
-static DICT_INIT_STARTED: OnceLock<()> = OnceLock::new();
+/// Official LibreOffice Hunspell dictionaries repository where users can download `.dic` + `.aff` files.
+pub const DICTIONARIES_DOWNLOAD_URL: &str = "https://github.com/LibreOffice/dictionaries";
 
-/// Kick off background loading of the bundled English Hunspell dictionary so startup stays instant.
-pub fn init_spellchecker() {
-    DICT_INIT_STARTED.get_or_init(|| {
+#[derive(Default)]
+struct SpellcheckEngine {
+    en_us: Option<Arc<Dictionary>>,
+    en_us_enabled: bool,
+    extra: Vec<(String, Arc<Dictionary>)>,
+    last_en_us_sig: Option<bool>,
+    last_langs_sig: Vec<(String, PathBuf, PathBuf, bool)>,
+    en_us_loading: bool,
+}
+
+static ENGINE_CELL: OnceLock<RwLock<SpellcheckEngine>> = OnceLock::new();
+
+fn engine() -> &'static RwLock<SpellcheckEngine> {
+    ENGINE_CELL.get_or_init(|| RwLock::new(SpellcheckEngine::default()))
+}
+
+/// Synchronize active Hunspell dictionaries with user settings on a background thread.
+/// Safe to call every frame — returns immediately if the language configuration has not changed.
+pub fn sync_dictionaries(
+    en_us_enabled: bool,
+    languages: &[SpellcheckLanguage],
+    repaint_ctx: Option<egui::Context>,
+) {
+    let sig: Vec<(String, PathBuf, PathBuf, bool)> = languages
+        .iter()
+        .map(|l| (l.code.clone(), l.dic_path.clone(), l.aff_path.clone(), l.enabled))
+        .collect();
+
+    let (need_en_us, need_extra) = {
+        let Ok(mut guard) = engine().write() else {
+            return;
+        };
+        if guard.last_en_us_sig == Some(en_us_enabled) && guard.last_langs_sig == sig {
+            return;
+        }
+        guard.en_us_enabled = en_us_enabled;
+        guard.last_en_us_sig = Some(en_us_enabled);
+        guard.last_langs_sig = sig.clone();
+
+        let load_en = en_us_enabled && guard.en_us.is_none() && !guard.en_us_loading;
+        if load_en {
+            guard.en_us_loading = true;
+        }
+        let enabled_extras: Vec<SpellcheckLanguage> = languages
+            .iter()
+            .filter(|l| l.enabled)
+            .cloned()
+            .collect();
+        if enabled_extras.is_empty() {
+            guard.extra.clear();
+        }
+        (load_en, enabled_extras)
+    };
+
+    if need_en_us || !need_extra.is_empty() {
         std::thread::Builder::new()
-            .name("fchat-spellcheck-init".into())
-            .spawn(|| {
-                if let Ok(dict) = Dictionary::new(EN_US_AFF, EN_US_DIC) {
-                    let _ = DICT_CELL.set(Arc::new(dict));
+            .name("fchat-spellcheck-load".into())
+            .spawn(move || {
+                let loaded_en = if need_en_us {
+                    Dictionary::new(EN_US_AFF, EN_US_DIC).ok().map(Arc::new)
+                } else {
+                    None
+                };
+
+                let mut loaded_extras = Vec::new();
+                for lang in &need_extra {
+                    if let (Ok(aff), Ok(dic)) = (
+                        read_hunspell_text(&lang.aff_path),
+                        read_hunspell_text(&lang.dic_path),
+                    ) {
+                        if let Ok(dict) = Dictionary::new(&aff, &dic) {
+                            loaded_extras.push((lang.code.clone(), Arc::new(dict)));
+                        }
+                    }
+                }
+
+                if let Ok(mut guard) = engine().write() {
+                    if need_en_us {
+                        if let Some(d) = loaded_en {
+                            guard.en_us = Some(d);
+                        }
+                        guard.en_us_loading = false;
+                    }
+                    // Only commit extras if settings haven't changed while loading
+                    if guard.last_langs_sig == sig {
+                        guard.extra = loaded_extras;
+                    }
+                }
+                if let Some(ctx) = repaint_ctx {
+                    ctx.request_repaint();
                 }
             })
             .ok();
-    });
+    }
 }
 
-fn get_dict() -> Option<&'static Arc<Dictionary>> {
-    init_spellchecker();
-    DICT_CELL.get()
+/// Read a Hunspell `.aff` or `.dic` file, supporting both UTF-8 (with optional BOM) and ISO-8859-1.
+fn read_hunspell_text(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let text = match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(err) => err.into_bytes().into_iter().map(|b| b as char).collect(),
+    };
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+}
+
+/// Import a user-selected `.dic` or `.aff` Hunspell dictionary file by locating its sibling pair
+/// in the same directory, validating it with `spellbook`, and copying both into `dict_dir`.
+pub fn import_dictionary_file(
+    picked_path: &Path,
+    dict_dir: &Path,
+) -> Result<SpellcheckLanguage, String> {
+    let ext = picked_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let (dic_src, aff_src) = match ext.as_str() {
+        "dic" => (picked_path.to_path_buf(), picked_path.with_extension("aff")),
+        "aff" => (picked_path.with_extension("dic"), picked_path.to_path_buf()),
+        _ => {
+            return Err("Please select a Hunspell .dic or .aff dictionary file.".into());
+        }
+    };
+
+    if !dic_src.is_file() {
+        return Err(format!(
+            "Matching .dic file not found next to {} (expected {}). Download both .dic and .aff into the same folder.",
+            picked_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file"),
+            dic_src
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(".dic")
+        ));
+    }
+    if !aff_src.is_file() {
+        return Err(format!(
+            "Matching .aff file not found next to {} (expected {}). Download both .dic and .aff into the same folder.",
+            picked_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file"),
+            aff_src
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(".aff")
+        ));
+    }
+
+    let aff_text = read_hunspell_text(&aff_src)?;
+    let dic_text = read_hunspell_text(&dic_src)?;
+    Dictionary::new(&aff_text, &dic_text)
+        .map_err(|e| format!("Failed to parse Hunspell dictionary: {e}"))?;
+
+    // Derive a clean language label (if filename is generic "index.dic" like wooorm/dictionaries, use parent folder name)
+    let raw_stem = dic_src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("custom")
+        .trim();
+    let code = if raw_stem.eq_ignore_ascii_case("index") {
+        dic_src
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("custom")
+            .to_string()
+    } else {
+        raw_stem.to_string()
+    };
+
+    let safe_file_stem: String = code
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_file_stem = if safe_file_stem.is_empty() {
+        "custom".to_string()
+    } else {
+        safe_file_stem
+    };
+
+    std::fs::create_dir_all(dict_dir)
+        .map_err(|e| format!("Could not create dictionaries folder: {e}"))?;
+    let dic_dst = dict_dir.join(format!("{safe_file_stem}.dic"));
+    let aff_dst = dict_dir.join(format!("{safe_file_stem}.aff"));
+    std::fs::copy(&dic_src, &dic_dst)
+        .map_err(|e| format!("Could not copy .dic file: {e}"))?;
+    std::fs::copy(&aff_src, &aff_dst)
+        .map_err(|e| format!("Could not copy .aff file: {e}"))?;
+
+    Ok(SpellcheckLanguage {
+        code,
+        dic_path: dic_dst,
+        aff_path: aff_dst,
+        enabled: true,
+    })
+}
+
+fn active_dictionaries() -> Vec<Arc<Dictionary>> {
+    let Ok(guard) = engine().read() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if guard.en_us_enabled {
+        if let Some(d) = &guard.en_us {
+            out.push(d.clone());
+        }
+    }
+    for (_, d) in &guard.extra {
+        out.push(d.clone());
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +369,7 @@ pub fn extract_checkable_words(text: &str) -> Vec<WordSpan> {
     spans
 }
 
-/// Check if a single word is spelled correctly according to the bundled dictionary or user dictionary.
+/// Check if a single word is spelled correctly according to any enabled dictionary or user dictionary.
 pub fn is_word_correct(word: &str, custom_dict: &[String]) -> bool {
     let normalized = word.replace('\u{2019}', "'");
     if custom_dict
@@ -170,59 +378,116 @@ pub fn is_word_correct(word: &str, custom_dict: &[String]) -> bool {
     {
         return true;
     }
-    let Some(dict) = get_dict() else {
-        // While dictionary is still loading on background thread, don't flag words red
-        return true;
-    };
-    if dict.check(&normalized) {
+    let dicts = active_dictionaries();
+    if dicts.is_empty() {
+        // While dictionaries are still loading or none are enabled, don't flag words red
         return true;
     }
     let lower = normalized.to_lowercase();
-    if lower != normalized && dict.check(&lower) {
-        return true;
+    for dict in &dicts {
+        if dict.check(&normalized) {
+            return true;
+        }
+        if lower != normalized && dict.check(&lower) {
+            return true;
+        }
     }
     false
 }
 
-/// Generate up to `max_count` spelling suggestions for a misspelled word, preserving capitalization.
+/// Generate up to `max_count` spelling suggestions for a misspelled word across all enabled
+/// dictionaries, preserving capitalization.
 pub fn suggest_corrections(word: &str, max_count: usize) -> Vec<String> {
-    let Some(dict) = get_dict() else {
+    let dicts = active_dictionaries();
+    if dicts.is_empty() {
         return Vec::new();
-    };
+    }
     let normalized = word.replace('\u{2019}', "'");
-    let mut raw = Vec::new();
-    dict.suggest(&normalized, &mut raw);
-
     let first_upper = normalized
         .chars()
         .next()
         .map(|c| c.is_uppercase())
         .unwrap_or(false);
     let mut out = Vec::with_capacity(max_count);
-    for s in raw {
-        let candidate = if first_upper
-            && s.chars().next().map(|c| c.is_lowercase()).unwrap_or(false)
-        {
-            let mut chars = s.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => s,
-            }
-        } else {
-            s
-        };
-        if !out.contains(&candidate) {
-            out.push(candidate);
-            if out.len() >= max_count {
-                break;
+    for dict in &dicts {
+        let mut raw = Vec::new();
+        dict.suggest(&normalized, &mut raw);
+        for s in raw {
+            let candidate = if first_upper
+                && s.chars().next().map(|c| c.is_lowercase()).unwrap_or(false)
+            {
+                let mut chars = s.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => s,
+                }
+            } else {
+                s
+            };
+            if !out.contains(&candidate) {
+                out.push(candidate);
+                if out.len() >= max_count {
+                    return out;
+                }
             }
         }
     }
     out
 }
 
+/// Estimate the active caret's character index inside a `TextEdit` during its `layouter` pass,
+/// accounting for characters inserted or deleted on the current frame so typing a space or
+/// punctuation immediately finalizes the previous word with zero 1-frame lag.
+pub fn active_edit_cursor(
+    ctx: &egui::Context,
+    text_edit_id: egui::Id,
+    current_text: &str,
+) -> Option<usize> {
+    let cur_chars = current_text.chars().count();
+    let prev_key = text_edit_id.with("spellcheck_prev_chars");
+    let prev_chars: Option<usize> = ctx.data(|d| d.get_temp(prev_key));
+    ctx.data_mut(|d| d.insert_temp(prev_key, cur_chars));
+
+    if !ctx.memory(|m| m.has_focus(text_edit_id)) {
+        return None;
+    }
+    let state = egui::TextEdit::load_state(ctx, text_edit_id)?;
+    let range = state.cursor.char_range()?;
+    if range.primary.index != range.secondary.index {
+        return None;
+    }
+    let base = range.primary.index;
+    let adjusted = match prev_chars {
+        Some(prev) if cur_chars > prev => base.saturating_add(cur_chars - prev),
+        Some(prev) if cur_chars < prev => base.saturating_sub(prev - cur_chars),
+        _ => base,
+    };
+    Some(adjusted.min(cur_chars))
+}
+
+/// Return `true` only if a word has been finished (followed by a space, punctuation, newline,
+/// or tag) and is not currently being typed/edited at the active caret.
+pub fn should_flag_word_span(
+    text: &str,
+    span: &WordSpan,
+    active_cursor_char: Option<usize>,
+) -> bool {
+    // Word extends to the very end of the buffer with no trailing space or punctuation yet
+    if span.byte_end >= text.len() {
+        return false;
+    }
+    // User's caret is currently inside or right at the end of this word
+    if let Some(c) = active_cursor_char {
+        if c >= span.char_start && c <= span.char_end {
+            return false;
+        }
+    }
+    true
+}
+
 /// Build an `egui::text::LayoutJob` for a `TextEdit` that highlights misspelled words with a
-/// red underline and subtle red tint while leaving normal text and BBCode crisp and readable.
+/// red underline and subtle red tint while leaving normal text, BBCode, and words still being
+/// typed crisp and clean.
 pub fn build_spellcheck_layout_job(
     ui: &egui::Ui,
     text: &str,
@@ -230,6 +495,7 @@ pub fn build_spellcheck_layout_job(
     palette: &ThemePalette,
     enabled: bool,
     custom_dict: &[String],
+    active_cursor_char: Option<usize>,
 ) -> LayoutJob {
     let font_id = ui
         .style()
@@ -246,7 +512,7 @@ pub fn build_spellcheck_layout_job(
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
 
-    if !enabled || text.is_empty() || get_dict().is_none() {
+    if !enabled || text.is_empty() || active_dictionaries().is_empty() {
         job.append(text, 0.0, normal_fmt);
         return job;
     }
@@ -261,6 +527,9 @@ pub fn build_spellcheck_layout_job(
 
     let mut cursor = 0usize;
     for span in extract_checkable_words(text) {
+        if !should_flag_word_span(text, &span, active_cursor_char) {
+            continue;
+        }
         let word = &text[span.byte_start..span.byte_end];
         if !is_word_correct(word, custom_dict) {
             if span.byte_start > cursor {
@@ -521,5 +790,58 @@ mod tests {
             sugs.iter().any(|s| s == "receive"),
             "expected 'receive' in suggestions, got {sugs:?}"
         );
+    }
+
+    #[test]
+    fn test_word_completion_skips_unterminated_and_active_cursor_words() {
+        // Still typing "helo" at the end with no trailing space/punctuation -> not flagged
+        let s1 = "helo";
+        let spans1 = extract_checkable_words(s1);
+        assert_eq!(spans1.len(), 1);
+        assert!(!should_flag_word_span(s1, &spans1[0], Some(4)));
+        assert!(!should_flag_word_span(s1, &spans1[0], None));
+
+        // After typing space or punctuation -> flagged immediately
+        for finished in ["helo ", "helo.", "helo,", "helo!", "helo?"] {
+            let sp = extract_checkable_words(finished);
+            assert_eq!(sp.len(), 1);
+            assert!(
+                should_flag_word_span(finished, &sp[0], Some(finished.len())),
+                "expected '{finished}' to be flagged"
+            );
+        }
+
+        // Editing a word in the middle of a sentence -> suppressed while cursor is on it, flagged once cursor moves away
+        let mid = "hello wrld test ";
+        let sp = extract_checkable_words(mid);
+        assert_eq!(sp.len(), 3);
+        let wrld = &sp[1];
+        assert!(!should_flag_word_span(mid, wrld, Some(wrld.char_end)));
+        assert!(!should_flag_word_span(mid, wrld, Some(wrld.char_start + 2)));
+        assert!(should_flag_word_span(mid, wrld, Some(wrld.char_end + 1)));
+    }
+
+    #[test]
+    fn test_import_dictionary_file_copies_and_validates() {
+        let base = std::env::temp_dir().join(format!("fchat_rs_dict_ut_{}", uuid::Uuid::new_v4()));
+        let dl_dir = base.join("downloads");
+        let app_dir = base.join("dictionaries");
+        std::fs::create_dir_all(&dl_dir).unwrap();
+
+        let dic_path = dl_dir.join("pt_BR.dic");
+        let aff_path = dl_dir.join("pt_BR.aff");
+        std::fs::write(&dic_path, "2\nola\nmundo\n").unwrap();
+
+        // Missing sibling .aff should return a helpful error
+        assert!(import_dictionary_file(&dic_path, &app_dir).is_err());
+
+        std::fs::write(&aff_path, "SET UTF-8\n").unwrap();
+        let lang = import_dictionary_file(&dic_path, &app_dir).expect("valid dict imports");
+        assert_eq!(lang.code, "pt_BR");
+        assert!(lang.enabled);
+        assert!(lang.dic_path.is_file());
+        assert!(lang.aff_path.is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -138,6 +138,7 @@ pub struct ModalStates {
     pub font_error: Option<String>,
     pub sxcu_paste_buf: String,
     pub sxcu_status: Option<(String, bool)>,
+    pub spellcheck_status: Option<(String, bool)>,
     pub uploader_test_busy: bool,
     pub uploader_test_result: Option<Result<String, String>>,
 
@@ -255,6 +256,7 @@ pub enum ModalAction {
     PickLogDir,
     PickFontFile,
     PickSxcuFile,
+    PickSpellcheckDict,
     TestImageUploader(Option<String>),
     PickImageToUpload(String),
     CheckForUpdates,

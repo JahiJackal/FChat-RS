@@ -472,6 +472,8 @@ pub fn show_status_switcher(
             let spellcheck_on = general.spellcheck_enabled;
             let custom_dict_snap = general.custom_dictionary.clone();
             let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
+                let active_cursor =
+                    crate::spellcheck::active_edit_cursor(ui.ctx(), st_edit_id, text);
                 let job = crate::spellcheck::build_spellcheck_layout_job(
                     ui,
                     text,
@@ -479,6 +481,7 @@ pub fn show_status_switcher(
                     palette,
                     spellcheck_on,
                     &custom_dict_snap,
+                    active_cursor,
                 );
                 ui.fonts(|f| f.layout_job(job))
             };

@@ -102,6 +102,7 @@ enum BgResult {
     PickedLogDir(PathBuf),
     PickedFontFile(PathBuf),
     PickedSxcuFile(PathBuf),
+    ImportedSpellcheckDict(Result<fchat_storage::SpellcheckLanguage, String>),
     PickedImageToUpload {
         conv_key: String,
         path: PathBuf,
@@ -237,11 +238,15 @@ pub struct HorizonApp {
 
 impl HorizonApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        crate::spellcheck::init_spellchecker();
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         let data_dir = default_data_dir();
         let settings_store = SettingsStore::new(data_dir.clone());
         let general = settings_store.load_general();
+        crate::spellcheck::sync_dictionaries(
+            general.spellcheck_en_us_enabled,
+            &general.spellcheck_languages,
+            Some(cc.egui_ctx.clone()),
+        );
         let log_root = general
             .custom_log_dir
             .clone()
@@ -812,6 +817,25 @@ impl HorizonApp {
                         }
                     }
                 }
+                BgResult::ImportedSpellcheckDict(res) => match res {
+                    Ok(lang) => {
+                        let code = lang.code.clone();
+                        self.general
+                            .spellcheck_languages
+                            .retain(|l| !l.code.eq_ignore_ascii_case(&code));
+                        self.general.spellcheck_languages.push(lang);
+                        crate::spellcheck::sync_dictionaries(
+                            self.general.spellcheck_en_us_enabled,
+                            &self.general.spellcheck_languages,
+                            Some(ctx.clone()),
+                        );
+                        self.modals.spellcheck_status =
+                            Some((format!("Added dictionary '{code}'."), false));
+                    }
+                    Err(err) => {
+                        self.modals.spellcheck_status = Some((err, true));
+                    }
+                },
                 BgResult::PickedImageToUpload { conv_key, path } => {
                     if let Ok(bytes) = std::fs::read(&path) {
                         let fname = path
@@ -1119,6 +1143,28 @@ impl HorizonApp {
                             .await
                         {
                             let _ = tx.send(BgResult::PickedSxcuFile(file.path().to_path_buf()));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+                ModalAction::PickSpellcheckDict => {
+                    let tx = self.bg_tx.clone();
+                    let ctx = ctx.clone();
+                    let dict_dir = default_data_dir().join("dictionaries");
+                    self.rt.spawn(async move {
+                        if let Some(file) = rfd::AsyncFileDialog::new()
+                            .set_title("Select Hunspell Dictionary (.dic or .aff)")
+                            .add_filter("Hunspell Dictionary", &["dic", "aff"])
+                            .pick_file()
+                            .await
+                        {
+                            let picked = file.path().to_path_buf();
+                            let res = tokio::task::spawn_blocking(move || {
+                                crate::spellcheck::import_dictionary_file(&picked, &dict_dir)
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Dictionary import failed: {e}")));
+                            let _ = tx.send(BgResult::ImportedSpellcheckDict(res));
                             ctx.request_repaint();
                         }
                     });
@@ -2202,6 +2248,13 @@ impl eframe::App for HorizonApp {
 
         // Dispatch queued media fetches in descending priority order (newest visible messages first)
         self.images.dispatch_pending_fetches(ctx);
+
+        // Keep active spellcheck dictionaries synced when toggled or removed in Settings
+        crate::spellcheck::sync_dictionaries(
+            self.general.spellcheck_en_us_enabled,
+            &self.general.spellcheck_languages,
+            Some(ctx.clone()),
+        );
 
         // Auto-save general_settings.json immediately whenever any preference changes
         if let Ok(cur_json) = serde_json::to_string(&self.general) {
@@ -4769,6 +4822,11 @@ fn render_chat_view(
                                 general.spellcheck_enabled && conv_kind != ConversationKind::Console;
                             let custom_dict_snap = general.custom_dictionary.clone();
                             let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
+                                let active_cursor = crate::spellcheck::active_edit_cursor(
+                                    ui.ctx(),
+                                    text_edit_id,
+                                    text,
+                                );
                                 let job = crate::spellcheck::build_spellcheck_layout_job(
                                     ui,
                                     text,
@@ -4776,6 +4834,7 @@ fn render_chat_view(
                                     palette,
                                     spellcheck_on,
                                     &custom_dict_snap,
+                                    active_cursor,
                                 );
                                 ui.fonts(|f| f.layout_job(job))
                             };

@@ -226,6 +226,26 @@ impl SavedSearch {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SpellcheckLanguage {
+    pub code: String,
+    pub dic_path: PathBuf,
+    pub aff_path: PathBuf,
+    pub enabled: bool,
+}
+
+impl Default for SpellcheckLanguage {
+    fn default() -> Self {
+        Self {
+            code: String::new(),
+            dic_path: PathBuf::new(),
+            aff_path: PathBuf::new(),
+            enabled: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralSettings {
@@ -271,6 +291,8 @@ pub struct GeneralSettings {
     pub search_history: Vec<SavedSearch>,
     pub pinned_eicons: Vec<String>,
     pub spellcheck_enabled: bool,
+    pub spellcheck_en_us_enabled: bool,
+    pub spellcheck_languages: Vec<SpellcheckLanguage>,
     pub custom_dictionary: Vec<String>,
     pub check_for_updates: bool,
     pub dismissed_update_version: Option<String>,
@@ -321,6 +343,8 @@ impl Default for GeneralSettings {
             search_history: Vec::new(),
             pinned_eicons: Vec::new(),
             spellcheck_enabled: true,
+            spellcheck_en_us_enabled: true,
+            spellcheck_languages: Vec::new(),
             custom_dictionary: Vec::new(),
             check_for_updates: true,
             dismissed_update_version: None,

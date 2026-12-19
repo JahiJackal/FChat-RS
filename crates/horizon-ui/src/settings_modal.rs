@@ -169,7 +169,9 @@ pub fn show_settings(
                                     0 => render_appearance_tab(
                                         ui, modals, general, palette, actions,
                                     ),
-                                    1 => render_chat_bbcode_tab(ui, modals, general),
+                                    1 => render_chat_bbcode_tab(
+                                        ui, modals, general, palette, actions,
+                                    ),
                                     2 => render_notifications_tab(ui, modals, general),
                                     3 => render_logging_idle_tab(
                                         ui, modals, general, palette, actions,
@@ -399,6 +401,8 @@ fn render_chat_bbcode_tab(
     ui: &mut egui::Ui,
     modals: &mut ModalStates,
     general: &mut GeneralSettings,
+    palette: &ThemePalette,
+    actions: &mut Vec<ModalAction>,
 ) {
     ui.checkbox(
         &mut general.enter_send,
@@ -408,6 +412,93 @@ fn render_chat_bbcode_tab(
         &mut general.spellcheck_enabled,
         "Enable spellcheck & red underlines in text inputs",
     );
+
+    if general.spellcheck_enabled {
+        egui::Frame::new()
+            .fill(palette.sidebar_bg)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("Spellcheck Languages")
+                        .strong()
+                        .color(palette.text_primary),
+                );
+                ui.add_space(2.0);
+                ui.checkbox(
+                    &mut general.spellcheck_en_us_enabled,
+                    "English (US) — Built-in",
+                );
+
+                let mut remove_idx: Option<usize> = None;
+                for (idx, lang) in general.spellcheck_languages.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut lang.enabled, &lang.code);
+                        if ui
+                            .small_button("×")
+                            .on_hover_text("Remove dictionary")
+                            .clicked()
+                        {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                }
+                if let Some(idx) = remove_idx {
+                    let removed = general.spellcheck_languages.remove(idx);
+                    modals.spellcheck_status = Some((
+                        format!("Removed dictionary '{}'.", removed.code),
+                        false,
+                    ));
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("+ Add Dictionary (.dic / .aff)...")
+                        .on_hover_text(
+                            "Select a downloaded Hunspell .dic or .aff file (its matching pair must be in the same folder)",
+                        )
+                        .clicked()
+                    {
+                        actions.push(ModalAction::PickSpellcheckDict);
+                    }
+                    if ui
+                        .link(
+                            RichText::new("Download more languages ↗")
+                                .color(palette.accent_hover),
+                        )
+                        .on_hover_text(crate::spellcheck::DICTIONARIES_DOWNLOAD_URL)
+                        .clicked()
+                    {
+                        actions.push(ModalAction::OpenUrl(
+                            crate::spellcheck::DICTIONARIES_DOWNLOAD_URL.to_string(),
+                        ));
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Download both the .dic and .aff files for a language into the same folder, then select either file.",
+                    )
+                    .small()
+                    .color(palette.text_muted),
+                );
+                if let Some((msg, is_err)) = &modals.spellcheck_status {
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(msg)
+                            .small()
+                            .color(if *is_err {
+                                palette.danger
+                            } else {
+                                palette.success
+                            }),
+                    );
+                }
+            });
+        ui.add_space(4.0);
+    }
     ui.checkbox(&mut general.use_12_hour_time, "Use 12-hour clock");
     ui.checkbox(&mut general.show_seconds, "Show seconds in timestamps");
     ui.checkbox(
