@@ -2,6 +2,7 @@
 //! and per-tab conversation-switch scroll/focus helpers.
 
 use crate::theme::ThemePalette;
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use egui::{Color32, Rect, RichText, Sense, Stroke, Vec2};
 use fchat_core::ConversationKind;
 use fchat_protocol::TypingStatus;
@@ -406,4 +407,151 @@ pub fn render_typing_indicator_overlay(
                     });
                 });
         });
+}
+
+/// Format a chat message timestamp in local time, automatically prepending the date whenever
+/// the message is not from `today`.
+pub fn format_message_timestamp(
+    local_dt: DateTime<Local>,
+    today: NaiveDate,
+    use_12_hour_time: bool,
+    show_seconds: bool,
+) -> String {
+    let time_fmt = match (use_12_hour_time, show_seconds) {
+        (true, true) => "%I:%M:%S %p",
+        (true, false) => "%I:%M %p",
+        (false, true) => "%H:%M:%S",
+        (false, false) => "%H:%M",
+    };
+    let msg_date = local_dt.date_naive();
+    if msg_date == today {
+        local_dt.format(time_fmt).to_string()
+    } else if msg_date.year() == today.year() {
+        format!("{} {}", local_dt.format("%b %-d,"), local_dt.format(time_fmt))
+    } else {
+        format!(
+            "{} {}",
+            local_dt.format("%b %-d, %Y"),
+            local_dt.format(time_fmt)
+        )
+    }
+}
+
+/// Format a human-friendly label for a chat date divider line.
+pub fn format_date_divider_label(date: NaiveDate, today: NaiveDate) -> String {
+    if date == today {
+        format!("Today — {}", date.format("%b %-d, %Y"))
+    } else if today.pred_opt() == Some(date) {
+        format!("Yesterday — {}", date.format("%b %-d, %Y"))
+    } else {
+        date.format("%B %-d, %Y").to_string()
+    }
+}
+
+/// Render a full-width horizontal date divider line with a centered date pill in a chat feed.
+pub fn render_date_divider(
+    ui: &mut egui::Ui,
+    date: NaiveDate,
+    today: NaiveDate,
+    palette: &ThemePalette,
+) {
+    let label = format_date_divider_label(date, today);
+    let avail_w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 26.0), Sense::empty());
+    let painter = ui.painter();
+
+    let font = egui::FontId::proportional(11.5);
+    let galley = painter.layout_no_wrap(label, font, palette.text_muted);
+    let pill_w = galley.size().x + 20.0;
+    let pill_h = (galley.size().y + 6.0).max(20.0);
+    let pill_rect = Rect::from_center_size(rect.center(), Vec2::new(pill_w, pill_h));
+
+    let line_y = rect.center().y;
+    let line_stroke = Stroke::new(1.0_f32, palette.border);
+    if pill_rect.min.x > rect.min.x + 8.0 {
+        painter.line_segment(
+            [
+                egui::pos2(rect.min.x + 4.0, line_y),
+                egui::pos2(pill_rect.min.x - 8.0, line_y),
+            ],
+            line_stroke,
+        );
+    }
+    if rect.max.x > pill_rect.max.x + 8.0 {
+        painter.line_segment(
+            [
+                egui::pos2(pill_rect.max.x + 8.0, line_y),
+                egui::pos2(rect.max.x - 4.0, line_y),
+            ],
+            line_stroke,
+        );
+    }
+
+    painter.rect(
+        pill_rect,
+        pill_h * 0.5,
+        palette.panel_bg,
+        Stroke::new(1.0_f32, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        egui::pos2(
+            pill_rect.center().x - galley.size().x * 0.5,
+            pill_rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        palette.text_muted,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn test_date_divider_and_timestamp_formatting() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let yesterday = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let older = NaiveDate::from_ymd_opt(2025, 11, 5).unwrap();
+
+        assert_eq!(
+            format_date_divider_label(today, today),
+            "Today — Dec 19, 2026"
+        );
+        assert_eq!(
+            format_date_divider_label(yesterday, today),
+            "Yesterday — Dec 18, 2026"
+        );
+        assert_eq!(
+            format_date_divider_label(older, today),
+            "November 5, 2025"
+        );
+
+        let dt_today = Local
+            .with_ymd_and_hms(2026, 12, 19, 14, 30, 0)
+            .single()
+            .unwrap();
+        let dt_yest = Local
+            .with_ymd_and_hms(2026, 12, 18, 9, 5, 0)
+            .single()
+            .unwrap();
+        let dt_old = Local
+            .with_ymd_and_hms(2025, 11, 5, 21, 15, 0)
+            .single()
+            .unwrap();
+
+        assert_eq!(
+            format_message_timestamp(dt_today, today, false, false),
+            "14:30"
+        );
+        assert_eq!(
+            format_message_timestamp(dt_yest, today, false, false),
+            "Dec 18, 09:05"
+        );
+        assert_eq!(
+            format_message_timestamp(dt_old, today, false, false),
+            "Nov 5, 2025 21:15"
+        );
+    }
 }

@@ -3916,6 +3916,8 @@ fn render_chat_view(
                                         && prev.sender == msg.sender
                                         && prev.is_highlight == msg.is_highlight
                                         && prev.is_own == msg.is_own
+                                        && prev.time.with_timezone(&Local).date_naive()
+                                            == msg.time.with_timezone(&Local).date_naive()
                                 })
                                 .unwrap_or(false);
 
@@ -3926,8 +3928,24 @@ fn render_chat_view(
                         }
                     }
 
+                    let today = Local::now().date_naive();
+                    let show_date_dividers = conv_kind != ConversationKind::Console;
+                    let mut prev_date: Option<chrono::NaiveDate> = None;
                     let viewport_bot_y = viewport_top_y + feed_height;
                     for (group_idx, group) in groups.iter().enumerate() {
+                        if show_date_dividers {
+                            if let Some(first) = group.first() {
+                                let msg_date = first.time.with_timezone(&Local).date_naive();
+                                let crossed_date = prev_date.is_some_and(|d| d != msg_date);
+                                let first_non_today = prev_date.is_none() && msg_date != today;
+                                if crossed_date || first_non_today {
+                                    crate::chat_overlays::render_date_divider(
+                                        ui, msg_date, today, palette,
+                                    );
+                                }
+                                prev_date = Some(msg_date);
+                            }
+                        }
                         let group_top_y = ui.cursor().min.y;
                         let is_visible = group_top_y >= viewport_top_y - 400.0
                             && group_top_y <= viewport_bot_y + 120.0;
@@ -3941,6 +3959,7 @@ fn render_chat_view(
                         render_chat_message_group(
                             ui,
                             group,
+                            today,
                             conv_kind == ConversationKind::Private,
                             conv_kind == ConversationKind::Console,
                             &parser,
@@ -5045,6 +5064,7 @@ fn render_console_card(
 fn render_chat_message_group(
     ui: &mut egui::Ui,
     group: &[&ChatMessage],
+    today: chrono::NaiveDate,
     is_dm: bool,
     is_console: bool,
     parser: &BBCodeParser,
@@ -5061,13 +5081,12 @@ fn render_chat_message_group(
         return;
     };
 
-    let time_fmt = match (general.use_12_hour_time, general.show_seconds) {
-        (true, true) => "%I:%M:%S %p",
-        (true, false) => "%I:%M %p",
-        (false, true) => "%H:%M:%S",
-        (false, false) => "%H:%M",
-    };
-    let first_ts = first.time.with_timezone(&Local).format(time_fmt).to_string();
+    let first_ts = crate::chat_overlays::format_message_timestamp(
+        first.time.with_timezone(&Local),
+        today,
+        general.use_12_hour_time,
+        general.show_seconds,
+    );
 
     let bg = if first.msg_type == LogMessageType::Warn || first.msg_type == LogMessageType::Bcast {
         palette.warn_bg
@@ -5126,7 +5145,12 @@ fn render_chat_message_group(
             match general.layout_mode {
                 ChatLayoutMode::Classic => {
                     for msg in group {
-                        let ts = msg.time.with_timezone(&Local).format(time_fmt).to_string();
+                        let ts = crate::chat_overlays::format_message_timestamp(
+                            msg.time.with_timezone(&Local),
+                            today,
+                            general.use_12_hour_time,
+                            general.show_seconds,
+                        );
                         let truncated_ad = if msg.msg_type == LogMessageType::Ad {
                             truncate_bbcode_safe(&msg.text, 240)
                         } else {
@@ -5392,11 +5416,13 @@ fn render_chat_message_group(
                                         ui.add_space(2.0);
                                         let prev_ts_secs = group[idx - 1].time.timestamp();
                                         if (msg.time.timestamp() - prev_ts_secs).abs() >= 300 {
-                                            let sub_ts = msg
-                                                .time
-                                                .with_timezone(&Local)
-                                                .format(time_fmt)
-                                                .to_string();
+                                            let sub_ts =
+                                                crate::chat_overlays::format_message_timestamp(
+                                                    msg.time.with_timezone(&Local),
+                                                    today,
+                                                    general.use_12_hour_time,
+                                                    general.show_seconds,
+                                                );
                                             ui.label(
                                                 RichText::new(sub_ts)
                                                     .small()
