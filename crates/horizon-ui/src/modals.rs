@@ -83,7 +83,8 @@ pub struct ModalStates {
     pub profile_target: String,
     pub profile_history: Vec<String>,
     pub profile_history_idx: usize,
-    pub profile_tab: usize, // 0=Overview, 1=Info, 2=Images
+    pub profile_tab: usize, // 0=Overview, 1=Info, 2=Images, 3=Guestbook
+    pub profile_guestbook: crate::guestbook_tab::ProfileGuestbookState,
     pub profile_memo_draft: String,
     pub profile_memo_loaded_for: String,
     pub expanded_kinks: HashSet<String>,
@@ -215,6 +216,10 @@ impl Default for ActiveModal {
 #[derive(Debug, Clone)]
 pub enum ModalAction {
     FetchProfile(String),
+    FetchGuestbook {
+        character_id: u64,
+        page: u32,
+    },
     FetchMemo(String),
     SaveMemo {
         target_name: String,
@@ -838,6 +843,7 @@ fn show_profile_viewer(
                             .on_hover_text("Reload profile from F-List")
                             .clicked()
                         {
+                            modals.profile_guestbook.invalidate();
                             actions.push(ModalAction::FetchProfile(target.clone()));
                         }
                         ui.label(
@@ -1228,7 +1234,12 @@ fn show_profile_viewer(
                             },
                         );
 
-                        // ─── RIGHT MAIN CONTENT AREA (Tabs: Overview / Info / Images) ───
+                        // If the newly viewed character has guestbook disabled, fall back to Overview
+                        if modals.profile_tab == 3 && !prof.guestbook_enabled {
+                            modals.profile_tab = 0;
+                        }
+
+                        // ─── RIGHT MAIN CONTENT AREA (Tabs: Overview / Info / Images / Guestbook) ───
                         ui.vertical(|ui| {
                             ui.set_width(main_w);
                             ui.horizontal(|ui| {
@@ -1243,6 +1254,25 @@ fn show_profile_viewer(
                                     2,
                                     format!("Images ({})", prof.images.len()),
                                 );
+                                if prof.guestbook_enabled {
+                                    let gb_label = if modals.profile_guestbook.character_id == prof.id
+                                    {
+                                        if let Some(d) = &modals.profile_guestbook.data {
+                                            if d.next_page {
+                                                format!("Guestbook ({}+)", d.posts.len())
+                                            } else if d.page == 0 {
+                                                format!("Guestbook ({})", d.posts.len())
+                                            } else {
+                                                "Guestbook".to_string()
+                                            }
+                                        } else {
+                                            "Guestbook".to_string()
+                                        }
+                                    } else {
+                                        "Guestbook".to_string()
+                                    };
+                                    ui.selectable_value(&mut modals.profile_tab, 3, gb_label);
+                                }
 
                                 // Opposite end of the tab bar: Bookmark (left) + Friend (far right)
                                 if let Some(sess) = session.as_deref() {
@@ -1588,6 +1618,19 @@ fn show_profile_viewer(
                         palette,
                         images,
                         modals,
+                        actions,
+                    );
+                }
+                3 if prof.guestbook_enabled => {
+                    crate::guestbook_tab::render_guestbook_tab(
+                        ui,
+                        prof,
+                        &mut modals.profile_guestbook,
+                        session.as_deref(),
+                        general,
+                        palette,
+                        images,
+                        revealed_spoilers,
                         actions,
                     );
                 }

@@ -9,6 +9,7 @@ mod char_select;
 mod chat_overlays;
 mod fonts;
 mod friend_modal;
+mod guestbook_tab;
 mod hover_card;
 mod icons;
 mod log_viewer_modal;

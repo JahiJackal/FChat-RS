@@ -24,7 +24,7 @@ pub enum ApiError {
     NoTicket,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SimpleCharacter {
     pub id: u64,
     pub name: String,
@@ -146,6 +146,80 @@ pub struct CharacterProfile {
     pub inlines: HashMap<String, ProfileInlineImage>,
     pub memo: Option<String>,
     pub memo_id: Option<u64>,
+    #[serde(default)]
+    pub guestbook_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GuestbookPost {
+    pub id: u64,
+    pub character: SimpleCharacter,
+    pub approved: bool,
+    pub private: bool,
+    pub posted_at: Option<i64>,
+    pub message: String,
+    pub reply: Option<String>,
+    pub replied_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GuestbookPage {
+    pub page: u32,
+    pub next_page: bool,
+    pub posts: Vec<GuestbookPost>,
+}
+
+/// Parse an F-List `character-guestbook.php` JSON response into a `GuestbookPage`.
+pub fn parse_guestbook_json(val: &Value, page: u32) -> GuestbookPage {
+    let next_page = val
+        .get("nextPage")
+        .or_else(|| val.get("next_page"))
+        .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+        .unwrap_or(false);
+
+    let posts = val
+        .get("posts")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|item| {
+                    let reply = item
+                        .get("reply")
+                        .and_then(Value::as_str)
+                        .map(decode_html)
+                        .filter(|s| !s.trim().is_empty());
+                    GuestbookPost {
+                        id: parse_u64_flex(item.get("id")),
+                        character: parse_simple_char(item.get("character")),
+                        approved: item
+                            .get("approved")
+                            .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+                            .unwrap_or(true),
+                        private: item
+                            .get("private")
+                            .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+                            .unwrap_or(false),
+                        posted_at: parse_i64_flex(item.get("postedAt"))
+                            .or_else(|| parse_i64_flex(item.get("posted_at"))),
+                        message: decode_html(
+                            item.get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                        ),
+                        reply,
+                        replied_at: parse_i64_flex(item.get("repliedAt"))
+                            .or_else(|| parse_i64_flex(item.get("replied_at"))),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    GuestbookPage {
+        page,
+        next_page,
+        posts,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -626,6 +700,12 @@ impl ApiClient {
             .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
             .map(|z| z as i32);
 
+        let guestbook_enabled = val
+            .get("settings")
+            .and_then(|s| s.get("guestbook"))
+            .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+            .unwrap_or(false);
+
         Ok(CharacterProfile {
             id: val
                 .get("id")
@@ -661,7 +741,30 @@ impl ApiClient {
             inlines,
             memo,
             memo_id,
+            guestbook_enabled,
         })
+    }
+
+    /// Fetch a paginated page (0-indexed, 10 posts/page) of a character's guestbook via `character-guestbook.php`.
+    pub async fn get_character_guestbook(
+        &self,
+        account: &str,
+        password: &str,
+        character_id: u64,
+        page: u32,
+    ) -> Result<GuestbookPage, ApiError> {
+        let val = self
+            .query_api(
+                account,
+                password,
+                "character-guestbook.php",
+                &[
+                    ("id", character_id.to_string()),
+                    ("page", page.to_string()),
+                ],
+            )
+            .await?;
+        Ok(parse_guestbook_json(&val, page))
     }
 
     pub async fn get_memo(
@@ -1211,5 +1314,49 @@ alphaicon\t99999
 
         apply_eicon_delta(&mut idx.names, &delta);
         assert_eq!(idx.names, vec!["alphaicon", "gammaicon"]);
+    }
+
+    #[test]
+    fn test_parse_guestbook_json() {
+        let raw: Value = serde_json::from_str(
+            r#"{
+                "nextPage": true,
+                "posts": [
+                    {
+                        "id": 901,
+                        "character": { "id": 42, "name": "Alice" },
+                        "approved": true,
+                        "private": false,
+                        "postedAt": 1700000100,
+                        "message": "Great [b]RP[/b] &amp; fun!",
+                        "reply": "Thanks!",
+                        "repliedAt": 1700000500
+                    },
+                    {
+                        "id": 902,
+                        "character": { "id": 99, "name": "Bob" },
+                        "approved": false,
+                        "private": true,
+                        "postedAt": 1700000200,
+                        "message": "Secret note",
+                        "reply": null,
+                        "repliedAt": null
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let gb = parse_guestbook_json(&raw, 0);
+        assert_eq!(gb.page, 0);
+        assert!(gb.next_page);
+        assert_eq!(gb.posts.len(), 2);
+        assert_eq!(gb.posts[0].id, 901);
+        assert_eq!(gb.posts[0].character.name, "Alice");
+        assert_eq!(gb.posts[0].message, "Great [b]RP[/b] & fun!");
+        assert_eq!(gb.posts[0].reply.as_deref(), Some("Thanks!"));
+        assert_eq!(gb.posts[0].replied_at, Some(1700000500));
+        assert!(!gb.posts[1].approved);
+        assert!(gb.posts[1].private);
+        assert!(gb.posts[1].reply.is_none());
     }
 }

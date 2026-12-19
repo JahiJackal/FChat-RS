@@ -81,6 +81,11 @@ enum BgResult {
         name: String,
         error: String,
     },
+    GuestbookLoaded {
+        character_id: u64,
+        page: u32,
+        result: Result<fchat_protocol::GuestbookPage, String>,
+    },
     MemoOk {
         name: String,
         target_id: u64,
@@ -731,6 +736,28 @@ impl HorizonApp {
                     tracing::warn!("Failed to load profile for {name}: {error}");
                     self.loading_profiles.remove(&name.to_lowercase());
                 }
+                BgResult::GuestbookLoaded {
+                    character_id,
+                    page,
+                    result,
+                } => {
+                    if self.modals.profile_guestbook.character_id == character_id
+                        && self.modals.profile_guestbook.page == page
+                    {
+                        self.modals.profile_guestbook.loading = false;
+                        match result {
+                            Ok(gb) => {
+                                self.modals.profile_guestbook.loaded_for =
+                                    Some((character_id, page));
+                                self.modals.profile_guestbook.data = Some(gb);
+                                self.modals.profile_guestbook.error = None;
+                            }
+                            Err(err) => {
+                                self.modals.profile_guestbook.error = Some(err);
+                            }
+                        }
+                    }
+                }
                 BgResult::MemoOk {
                     name,
                     target_id,
@@ -1137,6 +1164,29 @@ impl HorizonApp {
         for act in actions {
             match act {
                 ModalAction::FetchProfile(name) => self.fetch_profile(name),
+                ModalAction::FetchGuestbook { character_id, page } => {
+                    if let Some((account, password)) = self.active_credentials() {
+                        let api = self.api.clone();
+                        let tx = self.bg_tx.clone();
+                        let ctx = ctx.clone();
+                        self.rt.spawn(async move {
+                            let result = api
+                                .get_character_guestbook(&account, &password, character_id, page)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(BgResult::GuestbookLoaded {
+                                character_id,
+                                page,
+                                result,
+                            });
+                            ctx.request_repaint();
+                        });
+                    } else {
+                        self.modals.profile_guestbook.loading = false;
+                        self.modals.profile_guestbook.error =
+                            Some("Sign in to view guestbook posts.".to_string());
+                    }
+                }
                 ModalAction::FetchMemo(name) => self.fetch_memo(name),
                 ModalAction::OpenProfile(name) => self.open_profile_modal(name),
                 ModalAction::OpenUserMenu(name) => {
