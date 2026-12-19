@@ -4,6 +4,28 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.2] - 2026-12-19
+
+### Added
+- **Profile Guestbook Tab (`guestbook_tab.rs`, `fchat-protocol/src/api.rs`)**:
+  - Added a paginated **Guestbook** tab on the Profile screen (matching Horizon's `character-guestbook.php` flow, shown for characters with guestbook enabled) with top & bottom Previous/Next/Refresh controls, clickable poster avatars & gender-colored names, `(Private)`/`(Unapproved)` badges, full standard BBCode post bodies, and accented owner reply cards.
+- **Hover Preview on Collapsed Kinks**:
+  - Hovering any collapsed kink (custom or stock) with a description on the Profile screen now displays a clean wrapped tooltip with its title and full description text.
+
+### Changed
+- **Expand Custom Kinks Only**:
+  - The profile kinks toggle button (**Expand Custom Kinks** / **Collapse Custom Kinks**) now expands only custom kinks while leaving stock kinks collapsed unless individually clicked.
+- **Profile Header & Sidebar Polish**:
+  - Removed the `"Profile: "` prefix from the Profile modal header, made the character's name larger and bolder, and colored it with the character's gender color (or custom Horizon name color override).
+  - Removed the duplicate character name below the sidebar avatar and enlarged the profile avatar to fill the sidebar width cleanly (`136–184px`).
+
+### Fixed
+- **Horizon-Style Custom Avatar Aspect Ratios**:
+  - General UI avatars (`add_avatar_image`) now fit the entire image inside the uniform square slot (`contain`) with zero cropping or distortion.
+  - Profile sidebar avatars keep the full sidebar avatar width and scale height proportionally (preserving exact aspect ratios even for tall `1:3`+ portraits without distortion).
+
+---
+
 ## [0.8.1] - 2026-12-19
 
 ### Added
