@@ -252,6 +252,7 @@ pub fn render_character_hover_card(
                             hover_preview_links: false,
                             inlines: None,
                             underline_users: false,
+                            pinned_eicons: &general.pinned_eicons,
                         };
                         let _ = render_bbcode(ui, &nodes, &mut rctx);
 

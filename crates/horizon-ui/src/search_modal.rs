@@ -677,6 +677,7 @@ fn render_search_results_view(
                                             hover_preview_links: true,
                                             inlines: None,
                                             underline_users: false,
+                                            pinned_eicons: &general.pinned_eicons,
                                         };
                                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                             match act {
@@ -695,6 +696,9 @@ fn render_search_results_view(
                                                 BBCodeAction::OpenMediaLightbox(url) => {
                                                     actions
                                                         .push(ModalAction::OpenMediaLightbox(url));
+                                                }
+                                                BBCodeAction::TogglePinEIcon(e) => {
+                                                    actions.push(ModalAction::TogglePinEIcon(e));
                                                 }
                                             }
                                         }

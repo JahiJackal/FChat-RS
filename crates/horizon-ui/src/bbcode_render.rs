@@ -1,9 +1,12 @@
+use crate::bbcode_select::{
+    active_selection_bbcode, finish_bbcode_selection, SelectableAtom, StyleTags,
+};
 use crate::hover_card::check_character_hover;
 use crate::media::{add_avatar_image, fit_media_size, ImageCache, MediaStatus};
 pub use crate::media_ui::{render_dm_media_embeds, render_hover_media_preview};
 use crate::theme::{gender_marker, ThemePalette};
-use egui::{Color32, RichText, Sense, Ui, Vec2};
-use fchat_bbcode::{BBCodeColor, BBCodeNode};
+use egui::{Color32, RichText, Sense, Stroke, Ui, Vec2};
+use fchat_bbcode::BBCodeNode;
 use fchat_protocol::{eicon_url, inline_image_url, Character, ProfileInlineImage};
 use fchat_storage::ColorblindMode;
 use std::collections::{HashMap, HashSet};
@@ -15,26 +18,19 @@ pub enum BBCodeAction {
     JoinChannel(String),
     OpenUrl(String),
     OpenMediaLightbox(String),
+    TogglePinEIcon(String),
 }
 
 #[derive(Debug, Clone, Copy)]
 struct TextStyleState {
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strikethrough: bool,
-    color: Option<BBCodeColor>,
+    tags: StyleTags,
     scale: f32,
 }
 
 impl Default for TextStyleState {
     fn default() -> Self {
         Self {
-            bold: false,
-            italic: false,
-            underline: false,
-            strikethrough: false,
-            color: None,
+            tags: StyleTags::default(),
             scale: 1.0,
         }
     }
@@ -57,6 +53,8 @@ pub struct BBCodeRenderCtx<'a> {
     pub inlines: Option<&'a HashMap<String, ProfileInlineImage>>,
     /// Whether `[user]` character mentions are underlined (false on Console, where names are bold only).
     pub underline_users: bool,
+    /// Currently pinned eicons (for right-click Pin / Unpin on any `[eicon]`).
+    pub pinned_eicons: &'a [String],
 }
 
 /// Extract all unique URLs from a parsed BBCode AST (preserving order).
@@ -366,7 +364,8 @@ fn split_ast_lines(nodes: &[BBCodeNode]) -> Vec<Vec<BBCodeNode>> {
     lines
 }
 
-/// Render parsed BBCode AST inline with wrapping, clickable users/channels/URLs, spoilers, and eicons/avatars.
+/// Render parsed BBCode AST inline with wrapping, clickable users/channels/URLs, spoilers,
+/// collapse cards, eicons/avatars, and cross-span + eicon BBCode-preserving drag-selection.
 pub fn render_bbcode(
     ui: &mut Ui,
     nodes: &[BBCodeNode],
@@ -374,15 +373,19 @@ pub fn render_bbcode(
 ) -> Option<BBCodeAction> {
     let mut action = None;
     let mut spoiler_counter = 0usize;
+    let mut atoms: Vec<SelectableAtom> = Vec::new();
     let has_eicon = contains_eicon(nodes);
     let lines = split_ast_lines(nodes);
 
-    ui.vertical(|ui| {
+    let block_resp = ui.vertical(|ui| {
         if has_eicon {
             // Zero vertical spacing so multi-row [eicon] mosaics stitch seamlessly into one image
             ui.spacing_mut().item_spacing.y = 0.0;
         }
-        for line_nodes in &lines {
+        for (line_idx, line_nodes) in lines.iter().enumerate() {
+            if line_idx > 0 {
+                atoms.push(SelectableAtom::Newline);
+            }
             if line_nodes.is_empty() {
                 // Preserve intentional blank lines
                 ui.add_space((rctx.base_font_size * 0.65).max(8.0));
@@ -406,12 +409,15 @@ pub fn render_bbcode(
                         TextStyleState::default(),
                         rctx,
                         &mut spoiler_counter,
+                        &mut atoms,
                         &mut action,
                     );
                 });
             });
         }
     });
+
+    finish_bbcode_selection(ui, rctx.scope_id, block_resp.response.rect, &atoms, rctx.palette);
     action
 }
 
@@ -422,23 +428,47 @@ fn apply_style(
     base_size: f32,
 ) -> RichText {
     let mut rt = RichText::new(text).size((base_size * style.scale).max(9.0));
-    if style.bold {
+    if style.tags.bold || style.tags.heading {
         rt = rt.family(crate::fonts::bold_font_family());
     }
-    if style.italic {
+    if style.tags.italic {
         rt = rt.italics();
     }
-    if style.underline {
+    if style.tags.underline {
         rt = rt.underline();
     }
-    if style.strikethrough {
+    if style.tags.strikethrough {
         rt = rt.strikethrough();
     }
-    if let Some(c) = style.color {
+    if let Some(c) = style.tags.color {
         let (r, g, b) = c.rgb(palette.dark);
         rt = rt.color(Color32::from_rgb(r, g, b));
     }
     rt
+}
+
+fn attach_bbcode_text_context_menu(
+    resp: &egui::Response,
+    scope_id: &str,
+    span_bbcode: String,
+) {
+    resp.context_menu(|ui| {
+        if let Some(sel_bb) = active_selection_bbcode(ui.ctx(), scope_id) {
+            if ui.button("📋 Copy Selection (BBCode)").clicked() {
+                ui.ctx().copy_text(sel_bb);
+                ui.close_menu();
+            }
+        }
+        if let Some(full_bb) = crate::bbcode_select::cached_full_bbcode(ui.ctx(), scope_id) {
+            if ui.button("📋 Copy Full BBCode").clicked() {
+                ui.ctx().copy_text(full_bb);
+                ui.close_menu();
+            }
+        } else if ui.button("📋 Copy (BBCode)").clicked() {
+            ui.ctx().copy_text(span_bbcode.clone());
+            ui.close_menu();
+        }
+    });
 }
 
 fn render_nodes(
@@ -447,6 +477,7 @@ fn render_nodes(
     style: TextStyleState,
     rctx: &mut BBCodeRenderCtx<'_>,
     spoiler_counter: &mut usize,
+    atoms: &mut Vec<SelectableAtom>,
     action: &mut Option<BBCodeAction>,
 ) {
     for node in nodes {
@@ -456,108 +487,279 @@ fn render_nodes(
                 while let Some(raw_part) = parts.next() {
                     let part = raw_part.trim_end_matches('\r');
                     if !part.is_empty() {
-                        let lbl_resp = ui.label(apply_style(
-                            part,
-                            style,
-                            rctx.palette,
-                            rctx.base_font_size,
-                        ));
-                        lbl_resp.context_menu(|ui| {
-                            if ui.button("📋 Copy").clicked() {
-                                ui.ctx().copy_text(part.to_string());
-                                ui.close_menu();
-                            }
+                        let rt = apply_style(part, style, rctx.palette, rctx.base_font_size);
+                        let wrap_w = ui.available_width().max(24.0);
+                        let galley = egui::WidgetText::from(rt).into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Wrap),
+                            wrap_w,
+                            egui::TextStyle::Body,
+                        );
+                        let (rect, lbl_resp) =
+                            ui.allocate_exact_size(galley.size(), Sense::click());
+                        ui.painter().galley(
+                            rect.min,
+                            galley.clone(),
+                            rctx.palette.text_primary,
+                        );
+                        atoms.push(SelectableAtom::Text {
+                            rect,
+                            galley_pos: rect.min,
+                            galley: Some(galley),
+                            text: part.to_string(),
+                            tags: style.tags,
                         });
+                        let span_bb = crate::bbcode_select::serialize_all_atoms(
+                            &atoms[atoms.len() - 1..],
+                        );
+                        attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb);
                     }
                     if parts.peek().is_some() {
+                        atoms.push(SelectableAtom::Newline);
                         ui.end_row();
                     }
                 }
             }
             BBCodeNode::Bold(c) => {
                 let mut s = style;
-                s.bold = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                s.tags.bold = true;
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Italic(c) => {
                 let mut s = style;
-                s.italic = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                s.tags.italic = true;
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Underline(c) => {
                 let mut s = style;
-                s.underline = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                s.tags.underline = true;
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Strikethrough(c) => {
                 let mut s = style;
-                s.strikethrough = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                s.tags.strikethrough = true;
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
             }
-            BBCodeNode::Sub(c) | BBCodeNode::Sup(c) | BBCodeNode::Small(c) => {
+            BBCodeNode::Sub(c) => {
                 let mut s = style;
+                s.tags.sub = true;
                 s.scale *= 0.8;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
+            }
+            BBCodeNode::Sup(c) => {
+                let mut s = style;
+                s.tags.sup = true;
+                s.scale *= 0.8;
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
+            }
+            BBCodeNode::Small(c) => {
+                let mut s = style;
+                s.tags.small = true;
+                s.scale *= 0.8;
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Big(c) => {
                 let mut s = style;
+                s.tags.big = true;
                 s.scale *= 1.25;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Heading(c) => {
                 ui.end_row();
                 let mut s = style;
-                s.bold = true;
+                s.tags.heading = true;
                 s.scale *= 1.3;
-                render_nodes(ui, c, s, rctx, spoiler_counter, action);
+                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
                 ui.end_row();
             }
             BBCodeNode::Quote(c) => {
                 ui.end_row();
+                let mut s = style;
+                s.tags.quote = true;
                 egui::Frame::new()
                     .fill(rctx.palette.panel_bg)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
-                    .corner_radius(4.0)
+                    .stroke(Stroke::new(1.0_f32, rctx.palette.border))
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .corner_radius(5.0)
                     .show(ui, |ui| {
-                        render_nodes(ui, c, style, rctx, spoiler_counter, action);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
+                        });
                     });
                 ui.end_row();
             }
             BBCodeNode::Hr => {
                 ui.end_row();
-                ui.separator();
+                let sep_resp = ui.separator();
+                atoms.push(SelectableAtom::Atomic {
+                    rect: sep_resp.rect,
+                    bbcode: "[hr]".to_string(),
+                });
                 ui.end_row();
             }
             BBCodeNode::Collapse { title, children } => {
                 ui.end_row();
-                let cid = format!("{}:col:{}", rctx.scope_id, *spoiler_counter);
+                let cid = egui::Id::new(("bbcode_collapse_card", rctx.scope_id, *spoiler_counter));
                 *spoiler_counter += 1;
-                egui::CollapsingHeader::new(title)
-                    .id_salt(cid)
+                let mut is_open = ui.ctx().data(|d| d.get_temp::<bool>(cid).unwrap_or(false));
+                let card_w = ui.available_width().max(180.0);
+
+                // Noticeable bordered card for [collapse=Title]...[/collapse]
+                let card_stroke = if is_open {
+                    Stroke::new(1.2_f32, rctx.palette.accent)
+                } else {
+                    Stroke::new(1.0_f32, rctx.palette.border)
+                };
+                egui::Frame::new()
+                    .fill(rctx.palette.panel_bg)
+                    .stroke(card_stroke)
+                    .corner_radius(7.0)
+                    .inner_margin(egui::Margin::same(0))
                     .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            render_nodes(ui, children, style, rctx, spoiler_counter, action);
+                        ui.set_width(card_w);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            // Clickable card header strip
+                            let (hdr_rect, hdr_resp) =
+                                ui.allocate_exact_size(Vec2::new(card_w, 30.0), Sense::click());
+                            let hdr_fill = if hdr_resp.hovered() {
+                                rctx.palette.panel_bg
+                            } else {
+                                rctx.palette.sidebar_bg
+                            };
+                            let corner = if is_open {
+                                egui::CornerRadius {
+                                    nw: 7,
+                                    ne: 7,
+                                    sw: 0,
+                                    se: 0,
+                                }
+                            } else {
+                                egui::CornerRadius::same(7)
+                            };
+                            ui.painter().rect_filled(hdr_rect, corner, hdr_fill);
+
+                            let chevron = if is_open { "▾" } else { "▸" };
+                            let chev_galley = ui.painter().layout_no_wrap(
+                                chevron.to_string(),
+                                egui::FontId::proportional(14.0),
+                                rctx.palette.accent_hover,
+                            );
+                            ui.painter().galley(
+                                egui::pos2(
+                                    hdr_rect.min.x + 10.0,
+                                    hdr_rect.center().y - chev_galley.size().y * 0.5,
+                                ),
+                                chev_galley,
+                                rctx.palette.accent_hover,
+                            );
+
+                            let title_text = if title.trim().is_empty() {
+                                "Details".to_string()
+                            } else {
+                                title.clone()
+                            };
+                            let title_galley = ui.painter().layout(
+                                title_text,
+                                egui::FontId::new(
+                                    rctx.base_font_size,
+                                    crate::fonts::bold_font_family(),
+                                ),
+                                rctx.palette.text_primary,
+                                (card_w - 34.0).max(80.0),
+                            );
+                            ui.painter().galley(
+                                egui::pos2(
+                                    hdr_rect.min.x + 26.0,
+                                    hdr_rect.center().y - title_galley.size().y * 0.5,
+                                ),
+                                title_galley,
+                                rctx.palette.text_primary,
+                            );
+
+                            if hdr_resp.clicked() {
+                                is_open = !is_open;
+                                ui.ctx().data_mut(|d| d.insert_temp(cid, is_open));
+                            }
+
+                            if is_open {
+                                // Hairline divider between header and card body
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(hdr_rect.min.x + 1.0, hdr_rect.max.y),
+                                        egui::pos2(hdr_rect.max.x - 1.0, hdr_rect.max.y),
+                                    ],
+                                    Stroke::new(1.0_f32, rctx.palette.border),
+                                );
+                                egui::Frame::NONE
+                                    .inner_margin(egui::Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_width((card_w - 24.0).max(120.0));
+                                        let sub_lines = split_ast_lines(children);
+                                        let sub_has_eicon = contains_eicon(children);
+                                        ui.vertical(|ui| {
+                                            if sub_has_eicon {
+                                                ui.spacing_mut().item_spacing.y = 0.0;
+                                            }
+                                            for (li, ln) in sub_lines.iter().enumerate() {
+                                                if li > 0 {
+                                                    atoms.push(SelectableAtom::Newline);
+                                                }
+                                                if ln.is_empty() {
+                                                    ui.add_space(
+                                                        (rctx.base_font_size * 0.65).max(8.0),
+                                                    );
+                                                    continue;
+                                                }
+                                                let ih = max_inline_icon_height(ln);
+                                                ui.scope(|ui| {
+                                                    if ih > 0.0 {
+                                                        ui.spacing_mut().interact_size.y = ih;
+                                                    }
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                                        if sub_has_eicon {
+                                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                                        }
+                                                        render_nodes(
+                                                            ui,
+                                                            ln,
+                                                            style,
+                                                            rctx,
+                                                            spoiler_counter,
+                                                            atoms,
+                                                            action,
+                                                        );
+                                                    });
+                                                });
+                                            }
+                                        });
+                                    });
+                            }
                         });
                     });
+                ui.add_space(3.0);
                 ui.end_row();
             }
             BBCodeNode::Color { color, children } => {
                 let mut s = style;
-                s.color = Some(*color);
-                render_nodes(ui, children, s, rctx, spoiler_counter, action);
+                s.tags.color = Some(*color);
+                render_nodes(ui, children, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Spoiler(children) => {
                 let sid = format!("{}:sp:{}", rctx.scope_id, *spoiler_counter);
                 *spoiler_counter += 1;
                 let revealed = rctx.revealed_spoilers.contains(&sid);
                 if revealed {
+                    let mut s = style;
+                    s.tags.spoiler = true;
                     egui::Frame::new()
                         .fill(rctx.palette.panel_bg)
                         .inner_margin(egui::Margin::symmetric(4, 1))
                         .corner_radius(3.0)
                         .show(ui, |ui| {
-                            render_nodes(ui, children, style, rctx, spoiler_counter, action);
+                            render_nodes(ui, children, s, rctx, spoiler_counter, atoms, action);
                         });
                 } else {
                     let btn = ui.add(
@@ -584,6 +786,14 @@ fn render_nodes(
                         .size(rctx.base_font_size * style.scale)
                         .color(Color32::from_rgb(0x5c, 0xa8, 0xff)),
                 );
+                atoms.push(SelectableAtom::Atomic {
+                    rect: resp.rect,
+                    bbcode: if label == href {
+                        format!("[url]{href}[/url]")
+                    } else {
+                        format!("[url={href}]{label}[/url]")
+                    },
+                });
                 if resp.clicked() {
                     *action = Some(BBCodeAction::OpenUrl(href.clone()));
                 }
@@ -625,7 +835,11 @@ fn render_nodes(
                 if rctx.underline_users {
                     rt = rt.underline();
                 }
-                let resp = ui.add(egui::Label::new(rt).sense(Sense::click()));
+                let resp = ui.add(egui::Label::new(rt).selectable(false).sense(Sense::click()));
+                atoms.push(SelectableAtom::Atomic {
+                    rect: resp.rect,
+                    bbcode: format!("[user]{name}[/user]"),
+                });
                 check_character_hover(ui, &resp, name);
                 if resp.clicked() {
                     *action = Some(BBCodeAction::LeftClickUser(name.clone()));
@@ -645,6 +859,14 @@ fn render_nodes(
                         .fill(rctx.palette.panel_bg),
                     )
                     .on_hover_text(format!("Click to join channel {id}"));
+                atoms.push(SelectableAtom::Atomic {
+                    rect: resp.rect,
+                    bbcode: if id.eq_ignore_ascii_case(title) {
+                        format!("[channel]{id}[/channel]")
+                    } else {
+                        format!("[session={title}]{id}[/session]")
+                    },
+                });
                 if resp.clicked() {
                     *action = Some(BBCodeAction::JoinChannel(id.clone()));
                 }
@@ -652,6 +874,10 @@ fn render_nodes(
             BBCodeNode::Icon(name) => {
                 if let Some((tex, sz)) = rctx.images.get_or_load_avatar(ui.ctx(), name) {
                     let resp = add_avatar_image(ui, &tex, sz, 40.0, 4.0, Sense::click());
+                    atoms.push(SelectableAtom::Atomic {
+                        rect: resp.rect,
+                        bbcode: format!("[icon]{name}[/icon]"),
+                    });
                     check_character_hover(ui, &resp, name);
                     if resp.clicked() {
                         *action = Some(BBCodeAction::LeftClickUser(name.clone()));
@@ -659,23 +885,65 @@ fn render_nodes(
                         *action = Some(BBCodeAction::RightClickUser(name.clone()));
                     }
                 } else {
-                    ui.label(
-                        RichText::new(format!("[icon:{name}]"))
-                            .small()
-                            .color(rctx.palette.text_muted),
+                    let resp = ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("[icon:{name}]"))
+                                .small()
+                                .color(rctx.palette.text_muted),
+                        )
+                        .selectable(false),
                     );
+                    atoms.push(SelectableAtom::Atomic {
+                        rect: resp.rect,
+                        bbcode: format!("[icon]{name}[/icon]"),
+                    });
                 }
             }
             BBCodeNode::EIcon(name) => {
                 let url = eicon_url(name, rctx.animated_eicons);
-                if let Some(tex) = rctx.images.get_or_load(ui.ctx(), &url) {
-                    ui.add(egui::Image::new((tex.id(), Vec2::splat(50.0))).corner_radius(0.0))
-                        .on_hover_text(format!(":{name}:"));
+                let resp = if let Some(tex) = rctx.images.get_or_load(ui.ctx(), &url) {
+                    ui.add(
+                        egui::Image::new((tex.id(), Vec2::splat(50.0)))
+                            .corner_radius(0.0)
+                            .sense(Sense::click()),
+                    )
+                    .on_hover_text(format!(":{name}:\nRight-click to pin or copy"))
                 } else {
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(50.0), Sense::hover());
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(50.0), Sense::click());
                     ui.painter().rect_filled(rect, 0.0, rctx.palette.panel_bg);
-                    resp.on_hover_text(format!("Loading :{name}:"));
-                }
+                    resp.on_hover_text(format!("Loading :{name}:"))
+                };
+                atoms.push(SelectableAtom::Atomic {
+                    rect: resp.rect,
+                    bbcode: format!("[eicon]{name}[/eicon]"),
+                });
+                let is_pinned = rctx
+                    .pinned_eicons
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(name));
+                let scope_id = rctx.scope_id;
+                resp.context_menu(|ui| {
+                    let pin_label = if is_pinned {
+                        format!("📌 Unpin :{name}:")
+                    } else {
+                        format!("📌 Pin :{name}:")
+                    };
+                    if ui.button(pin_label).clicked() {
+                        *action = Some(BBCodeAction::TogglePinEIcon(name.clone()));
+                        ui.close_menu();
+                    }
+                    if ui.button(format!("📋 Copy [eicon]{name}[/eicon]")).clicked() {
+                        ui.ctx().copy_text(format!("[eicon]{name}[/eicon]"));
+                        ui.close_menu();
+                    }
+                    if let Some(sel_bb) = active_selection_bbcode(ui.ctx(), scope_id) {
+                        ui.separator();
+                        if ui.button("📋 Copy Selection (BBCode)").clicked() {
+                            ui.ctx().copy_text(sel_bb);
+                            ui.close_menu();
+                        }
+                    }
+                });
             }
             BBCodeNode::InlineImage { id, alt } => {
                 if let Some(inl) = rctx.inlines.and_then(|map| map.get(id)) {

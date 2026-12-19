@@ -1164,6 +1164,21 @@ impl HorizonApp {
                     self.modals.media_lightbox_url = Some(url);
                     self.modals.media_lightbox_zoom = None;
                 }
+                ModalAction::TogglePinEIcon(name) => {
+                    let trimmed = name.trim().to_string();
+                    if !trimmed.is_empty() {
+                        if let Some(pos) = self
+                            .general
+                            .pinned_eicons
+                            .iter()
+                            .position(|p| p.eq_ignore_ascii_case(&trimmed))
+                        {
+                            self.general.pinned_eicons.remove(pos);
+                        } else {
+                            self.general.pinned_eicons.push(trimmed);
+                        }
+                    }
+                }
                 ModalAction::SaveGeneralSettings => {
                     self.settings_store.save_general(&self.general);
                     let new_log_root = self
@@ -3415,6 +3430,7 @@ fn render_chat_view(
                                         hover_preview_links: true,
                                         inlines: Some(&prof.inlines),
                                         underline_users: true,
+                                        pinned_eicons: &general.pinned_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, &mut actions);
@@ -3676,6 +3692,7 @@ fn render_chat_view(
                                                     hover_preview_links: true,
                                                     inlines: None,
                                                     underline_users: true,
+                                                    pinned_eicons: &general.pinned_eicons,
                                                 };
                                                 if let Some(act) = render_bbcode(ui, &st_nodes, &mut rctx) {
                                                     push_bbcode_action(act, &mut actions);
@@ -3893,6 +3910,7 @@ fn render_chat_view(
                                         hover_preview_links: true,
                                         inlines: None,
                                         underline_users: true,
+                                        pinned_eicons: &general.pinned_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, &mut actions);
@@ -4743,6 +4761,7 @@ fn render_chat_view(
                                 hover_preview_links: true,
                                 inlines: None,
                                 underline_users: true,
+                                pinned_eicons: &general.pinned_eicons,
                             };
                             let _ = render_bbcode(ui, &nodes, &mut rctx);
                         });
@@ -5329,6 +5348,7 @@ fn render_chat_message_group(
                                         hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
+                                        pinned_eicons: &general.pinned_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5363,6 +5383,7 @@ fn render_chat_message_group(
                                         hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
+                                        pinned_eicons: &general.pinned_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5417,6 +5438,7 @@ fn render_chat_message_group(
                                         hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
+                                        pinned_eicons: &general.pinned_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5475,6 +5497,7 @@ fn render_chat_message_group(
                                 hover_preview_links: !allow_dm_embeds,
                                 inlines: None,
                                 underline_users: !is_console,
+                                pinned_eicons: &general.pinned_eicons,
                             };
                             if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                 push_bbcode_action(act, actions);
@@ -5601,6 +5624,7 @@ fn render_chat_message_group(
                                         hover_preview_links: !allow_dm_embeds,
                                         inlines: None,
                                         underline_users: !is_console,
+                                        pinned_eicons: &general.pinned_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5650,5 +5674,6 @@ fn push_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::JoinChannel(cid) => actions.push(ModalAction::JoinChannel(cid)),
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
+        BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
     }
 }

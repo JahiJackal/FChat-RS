@@ -16,9 +16,9 @@ use fchat_protocol::{
     Status,
 };
 use fchat_storage::{
-    format_day_number, AdEntry, BackupArchiveEntry, BackupExportOptions, BackupExportReport,
-    BackupImportOptions, BackupImportReport, BackupInspection, ConversationSettings,
-    GeneralSettings, LocalBackupInventory, LogRecord, LogStore, TriState,
+    AdEntry, BackupArchiveEntry, BackupExportOptions, BackupExportReport, BackupImportOptions,
+    BackupImportReport, BackupInspection, ConversationSettings, GeneralSettings,
+    LocalBackupInventory, LogRecord, LogStore, TriState,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -259,6 +259,7 @@ pub enum ModalAction {
     JoinChannel(String),
     OpenUrl(String),
     OpenMediaLightbox(String),
+    TogglePinEIcon(String),
     PickBackupFile,
     InspectBackup(PathBuf),
     RunBackupImport {
@@ -375,7 +376,17 @@ pub fn render_modals(
             );
         }
         ActiveModal::LogViewer => {
-            show_log_viewer(ctx, modals, log_store, general, palette);
+            crate::log_viewer_modal::show_log_viewer_modal(
+                ctx,
+                modals,
+                session.as_deref(),
+                log_store,
+                general,
+                palette,
+                images,
+                revealed_spoilers,
+                &mut actions,
+            );
         }
         ActiveModal::ImportBackup => {
             crate::backup_modal::show_backup_center_modal(
@@ -1333,6 +1344,7 @@ fn show_profile_viewer(
                         hover_preview_links: true,
                         inlines: Some(&prof.inlines),
                         underline_users: true,
+                        pinned_eicons: &general.pinned_eicons,
                     };
                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                         match act {
@@ -1342,6 +1354,9 @@ fn show_profile_viewer(
                             BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
                             BBCodeAction::OpenMediaLightbox(url) => {
                                 actions.push(ModalAction::OpenMediaLightbox(url))
+                            }
+                            BBCodeAction::TogglePinEIcon(e) => {
+                                actions.push(ModalAction::TogglePinEIcon(e))
                             }
                         }
                     }
@@ -1674,163 +1689,6 @@ fn render_sidebar_quick_info(
     );
     ui.add(egui::Label::new(RichText::new(value).small().color(palette.text_primary)).wrap());
     ui.add_space(4.0);
-}
-
-fn show_log_viewer(
-    ctx: &egui::Context,
-    modals: &mut ModalStates,
-    log_store: &LogStore,
-    general: &GeneralSettings,
-    palette: &ThemePalette,
-) {
-    let mut open = true;
-    show_centered_modal(
-        ctx,
-        "log_viewer",
-        "Log Viewer (Horizon-Compatible Binary Logs)",
-        [860.0, 620.0],
-        palette,
-        &mut open,
-        |ui| {
-            let chars = log_store.list_characters();
-            if modals.log_char.is_empty() && !chars.is_empty() {
-                modals.log_char = chars[0].clone();
-            }
-
-            ui.horizontal(|ui| {
-                ui.label("Character:");
-                egui::ComboBox::from_id_salt("log_char_cb")
-                    .selected_text(if modals.log_char.is_empty() { "(none)" } else { &modals.log_char })
-                    .show_ui(ui, |ui| {
-                        for c in &chars {
-                            if ui.selectable_value(&mut modals.log_char, c.clone(), c).clicked() {
-                                modals.log_conv_key.clear();
-                                modals.log_day = None;
-                                modals.log_loaded_key.clear();
-                            }
-                        }
-                    });
-
-                let convs = if !modals.log_char.is_empty() {
-                    log_store.list_conversations(&modals.log_char)
-                } else {
-                    Vec::new()
-                };
-                if modals.log_conv_key.is_empty() && !convs.is_empty() {
-                    modals.log_conv_key = convs[0].key.clone();
-                }
-
-                ui.label("Conversation:");
-                let selected_conv_name = convs
-                    .iter()
-                    .find(|c| c.key == modals.log_conv_key)
-                    .map(|c| c.name.as_str())
-                    .unwrap_or("(none)");
-                egui::ComboBox::from_id_salt("log_conv_cb")
-                    .selected_text(selected_conv_name)
-                    .show_ui(ui, |ui| {
-                        for c in &convs {
-                            if ui
-                                .selectable_value(&mut modals.log_conv_key, c.key.clone(), &c.name)
-                                .clicked()
-                            {
-                                modals.log_day = None;
-                                modals.log_loaded_key.clear();
-                            }
-                        }
-                    });
-
-                let reload_sig = format!("{}:{}:{:?}", modals.log_char, modals.log_conv_key, modals.log_day);
-                if reload_sig != modals.log_loaded_key && !modals.log_char.is_empty() && !modals.log_conv_key.is_empty() {
-                    modals.log_loaded_key = reload_sig;
-                    modals.log_days = log_store
-                        .read_index(&modals.log_char, &modals.log_conv_key)
-                        .map(|(_, e)| e.into_iter().map(|d| d.day_number).collect())
-                        .unwrap_or_default();
-                    modals.log_records = log_store
-                        .get_logs_for_day(&modals.log_char, &modals.log_conv_key, modals.log_day)
-                        .unwrap_or_default();
-                }
-
-                ui.label("Date:");
-                let day_lbl = modals
-                    .log_day
-                    .map(format_day_number)
-                    .unwrap_or_else(|| "All Dates".into());
-                egui::ComboBox::from_id_salt("log_day_cb")
-                    .selected_text(day_lbl)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_value(&mut modals.log_day, None, "All Dates").clicked() {
-                            modals.log_loaded_key.clear();
-                        }
-                        for &d in &modals.log_days {
-                            if ui
-                                .selectable_value(&mut modals.log_day, Some(d), format_day_number(d))
-                                .clicked()
-                            {
-                                modals.log_loaded_key.clear();
-                            }
-                        }
-                    });
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("Search:");
-                ui.add(egui::TextEdit::singleline(&mut modals.log_search).desired_width(300.0));
-                ui.label(RichText::new(format!("{} records", modals.log_records.len())).small().color(palette.text_muted));
-                if ui.button("📋 Copy Filtered").clicked() {
-                    let q = modals.log_search.to_lowercase();
-                    let dump: String = modals
-                        .log_records
-                        .iter()
-                        .filter(|r| q.is_empty() || r.text.to_lowercase().contains(&q) || r.sender.to_lowercase().contains(&q))
-                        .map(|r| {
-                            let ts = r.time.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S");
-                            if r.sender.is_empty() {
-                                format!("[{ts}] {}", r.text)
-                            } else {
-                                format!("[{ts}] {}: {}", r.sender, r.text)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    ui.ctx().copy_text(dump);
-                }
-                if ui.button("📦 Import Horizon Backup").clicked() {
-                    modals.active = ActiveModal::ImportBackup;
-                }
-            });
-            ui.separator();
-
-            let q = modals.log_search.to_lowercase();
-            let time_fmt = if general.use_12_hour_time {
-                "%Y-%m-%d %I:%M %p"
-            } else {
-                "%Y-%m-%d %H:%M"
-            };
-            ScrollArea::vertical().show(ui, |ui| {
-                for rec in &modals.log_records {
-                    if !q.is_empty()
-                        && !rec.text.to_lowercase().contains(&q)
-                        && !rec.sender.to_lowercase().contains(&q)
-                    {
-                        continue;
-                    }
-                    let ts = rec.time.with_timezone(&Local).format(time_fmt).to_string();
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(format!("[{ts}]")).small().color(palette.text_muted));
-                        if !rec.sender.is_empty() {
-                            ui.label(RichText::new(format!("{}:", rec.sender)).strong());
-                        }
-                        ui.label(&rec.text);
-                    });
-                }
-            });
-        });
-
-    if !open {
-        modals.active = ActiveModal::None;
-    }
 }
 
 fn show_ad_center(
@@ -2774,6 +2632,7 @@ fn show_user_menu(
                                     hover_preview_links: true,
                                     inlines: None,
                                     underline_users: true,
+                                    pinned_eicons: &general.pinned_eicons,
                                 };
                                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                     match act {
@@ -2783,6 +2642,9 @@ fn show_user_menu(
                                         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
                                         BBCodeAction::OpenMediaLightbox(url) => {
                                             actions.push(ModalAction::OpenMediaLightbox(url))
+                                        }
+                                        BBCodeAction::TogglePinEIcon(e) => {
+                                            actions.push(ModalAction::TogglePinEIcon(e))
                                         }
                                     }
                                 }
@@ -3351,6 +3213,7 @@ fn show_user_ads(
                                     hover_preview_links: true,
                                     inlines: None,
                                     underline_users: true,
+                                    pinned_eicons: &general.pinned_eicons,
                                 };
                                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                     match act {
@@ -3368,6 +3231,9 @@ fn show_user_ads(
                                         }
                                         BBCodeAction::OpenMediaLightbox(url) => {
                                             actions.push(ModalAction::OpenMediaLightbox(url));
+                                        }
+                                        BBCodeAction::TogglePinEIcon(e) => {
+                                            actions.push(ModalAction::TogglePinEIcon(e));
                                         }
                                     }
                                 }

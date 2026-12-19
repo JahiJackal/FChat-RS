@@ -559,6 +559,7 @@ pub fn show_status_switcher(
                             hover_preview_links: true,
                             inlines: None,
                             underline_users: false,
+                            pinned_eicons: &general.pinned_eicons,
                         };
                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                             forward_bbcode_action(act, actions);
@@ -836,6 +837,7 @@ fn render_status_history_card(
                             hover_preview_links: true,
                             inlines: None,
                             underline_users: false,
+                            pinned_eicons: &general.pinned_eicons,
                         };
                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                             forward_bbcode_action(act, actions);
@@ -892,5 +894,6 @@ fn forward_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::JoinChannel(cid) => actions.push(ModalAction::JoinChannel(cid)),
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
+        BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
     }
 }
