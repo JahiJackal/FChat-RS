@@ -31,6 +31,7 @@ mod uploader;
 mod user_list;
 mod visualize_modal;
 mod visualize_presets;
+mod visualiser;
 
 use app::HorizonApp;
 

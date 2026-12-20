@@ -11,7 +11,10 @@ use crate::visualize_presets::{
     copy_color_image_to_clipboard, crop_color_image, get_or_load_custom_preset_texture,
     save_downloaded_preset_bytes, spawn_remote_preset_fetch, DownloadedRemotePreset,
 };
-use egui::{Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
+use crate::visualiser::stage::{
+    format_short_imperial, format_short_metric, paint_comparison_stage, StageItem,
+};
+use egui::{Color32, Rect, RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
 use fchat_storage::{CustomVisualiserPreset, GeneralSettings};
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
@@ -235,54 +238,6 @@ impl VisualizeState {
     }
 }
 
-fn format_short_metric(cm: f64) -> String {
-    if cm >= 10_000.0 {
-        format!("{:.0} m", cm / 100.0)
-    } else if cm >= 100.0 {
-        format!("{:.2} m", cm / 100.0)
-    } else if cm >= 10.0 {
-        format!("{:.1} cm", cm)
-    } else {
-        format!("{:.1} cm", cm)
-    }
-}
-
-fn format_short_imperial(cm: f64) -> String {
-    let total_in = cm / 2.54;
-    if total_in >= 1200.0 {
-        format!("{:.0} ft", total_in / 12.0)
-    } else if total_in >= 12.0 {
-        let mut ft = (total_in / 12.0).floor() as u64;
-        let mut rem = total_in - (ft as f64) * 12.0;
-        if (rem * 10.0).round() >= 120.0 {
-            ft += 1;
-            rem = 0.0;
-        }
-        if rem < 0.05 {
-            format!("{ft}'")
-        } else {
-            format!("{ft}'{rem:.1}\"")
-        }
-    } else {
-        format!("{total_in:.1}\"")
-    }
-}
-
-/// Pick a clean human-friendly ruler step in cm so the vertical axis has ~5–9 tick lines.
-fn nice_grid_step_cm(max_cm: f64) -> f64 {
-    const STEPS: &[f64] = &[
-        1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1_000.0, 2_000.0,
-        5_000.0, 10_000.0, 20_000.0, 25_000.0, 50_000.0, 100_000.0,
-    ];
-    let target_step = max_cm / 6.5;
-    for &s in STEPS {
-        if s >= target_step {
-            return s;
-        }
-    }
-    (max_cm / 6.0).max(1.0)
-}
-
 fn target_shape_svg(shape: TargetShape) -> SvgSilhouetteDef {
     match shape {
         TargetShape::Male => svg_silhouettes::SVG_HUMAN_MALE,
@@ -317,38 +272,6 @@ fn ref_object_svg(kind: RefObjectKind) -> SvgSilhouetteDef {
         RefObjectKind::EmpireState => svg_silhouettes::SVG_EMPIRE_STATE,
         RefObjectKind::BurjKhalifa => svg_silhouettes::SVG_BURJ_KHALIFA,
     }
-}
-
-fn paint_svg_silhouette(
-    ctx: &egui::Context,
-    painter: &egui::Painter,
-    def: SvgSilhouetteDef,
-    cx: f32,
-    ground_y: f32,
-    h_px: f32,
-    max_w: f32,
-) {
-    let tex = get_or_rasterize_silhouette(ctx, def);
-    paint_textured_silhouette(painter, &tex, def.aspect(), cx, ground_y, h_px, max_w);
-}
-
-fn paint_textured_silhouette(
-    painter: &egui::Painter,
-    tex: &egui::TextureHandle,
-    aspect: f32,
-    cx: f32,
-    ground_y: f32,
-    h_px: f32,
-    max_w: f32,
-) {
-    let draw_h = h_px.max(2.0);
-    let draw_w = (draw_h * aspect).clamp(2.0, max_w.max(2.0));
-    let rect = Rect::from_min_max(
-        Pos2::new(cx - draw_w * 0.5, ground_y - draw_h),
-        Pos2::new(cx + draw_w * 0.5, ground_y),
-    );
-    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    painter.image(tex.id(), rect, uv, Color32::WHITE);
 }
 
 /// Infer the most appropriate silhouette shape for a character's profile measurement
@@ -518,11 +441,16 @@ pub fn show_visualize_modal(
         )
     };
 
+    // Match the Profile modal's 92% viewport dimensions so silhouettes & pictures have generous room
+    let screen = ctx.screen_rect();
+    let modal_w = (screen.width() * 0.92).min(screen.width() - 32.0).max(320.0);
+    let modal_h = (screen.height() * 0.92).min(screen.height() - 32.0).max(260.0);
+
     show_centered_modal(
         ctx,
         "visualize_measurement",
         title,
-        [940.0, 620.0],
+        [modal_w, modal_h],
         palette,
         &mut open,
         |ui| {
@@ -860,126 +788,11 @@ pub fn show_visualize_modal(
                         vis.last_stage_rect = Some(stage_rect);
                         let painter = ui.painter_at(stage_rect);
 
-                        // Crisp white background with subtle dark border
-                        let white_bg = Color32::from_rgb(252, 252, 253);
-                        let grid_col = Color32::from_rgb(224, 228, 235);
-                        let axis_col = Color32::from_rgb(130, 138, 150);
-                        let ink_col = Color32::from_rgb(18, 20, 26);
-                        let sub_ink = Color32::from_rgb(82, 90, 104);
-                        let target_accent = Color32::from_rgb(38, 118, 232);
+                        // Build ordered StageItem list: [Target] + [Custom Refs] + [Built-in Refs]
+                        let mut stage_items: Vec<StageItem> = Vec::new();
 
-                        painter.rect(
-                            stage_rect,
-                            8.0,
-                            white_bg,
-                            Stroke::new(1.0_f32, Color32::from_rgb(200, 205, 214)),
-                            egui::StrokeKind::Inside,
-                        );
-
-                        // Collect selected built-in & custom reference objects
-                        let active_refs: Vec<&RefObjectSpec> = REF_OBJECTS
-                            .iter()
-                            .filter(|r| vis.selected_refs.contains(&r.kind))
-                            .collect();
-                        let active_custom_refs: Vec<&CustomVisualiserPreset> = general
-                            .custom_visualiser_presets
-                            .iter()
-                            .filter(|p| vis.selected_custom_refs.contains(&p.id))
-                            .collect();
-
-                        let mut max_cm = vis.target_cm;
-                        for r in &active_refs {
-                            if r.height_cm > max_cm {
-                                max_cm = r.height_cm;
-                            }
-                        }
-                        for p in &active_custom_refs {
-                            if p.height_cm > max_cm {
-                                max_cm = p.height_cm;
-                            }
-                        }
-                        let scale_max_cm = (max_cm * 1.14).max(1.0);
-
-                        let ruler_w = 104.0_f32;
-                        let pad_top = 24.0_f32;
-                        let pad_right = 18.0_f32;
-                        let pad_bottom = 54.0_f32;
-
-                        let plot_left = stage_rect.min.x + ruler_w;
-                        let plot_right = stage_rect.max.x - pad_right;
-                        let plot_top = stage_rect.min.y + pad_top;
-                        let ground_y = stage_rect.max.y - pad_bottom;
-                        let plot_h = (ground_y - plot_top).max(60.0);
-                        let plot_w = (plot_right - plot_left).max(80.0);
-                        let px_per_cm = (plot_h as f64) / scale_max_cm;
-
-                        // Draw horizontal scale markings (Metric + Imperial)
-                        let step_cm = nice_grid_step_cm(scale_max_cm);
-                        let mut cur_cm = 0.0_f64;
-                        while cur_cm <= scale_max_cm + step_cm * 0.01 {
-                            let y = ground_y - (cur_cm * px_per_cm) as f32;
-                            if y >= plot_top - 4.0 && y <= ground_y + 1.0 {
-                                let is_ground = cur_cm <= 0.0001;
-                                painter.line_segment(
-                                    [Pos2::new(plot_left - 6.0, y), Pos2::new(plot_right, y)],
-                                    Stroke::new(
-                                        if is_ground { 1.6_f32 } else { 1.0_f32 },
-                                        if is_ground { ink_col } else { grid_col },
-                                    ),
-                                );
-                                let tick_lbl = if is_ground {
-                                    "0".to_string()
-                                } else {
-                                    format!(
-                                        "{} / {}",
-                                        format_short_metric(cur_cm),
-                                        format_short_imperial(cur_cm)
-                                    )
-                                };
-                                let g = painter.layout_no_wrap(
-                                    tick_lbl,
-                                    egui::FontId::proportional(10.5),
-                                    if is_ground { ink_col } else { sub_ink },
-                                );
-                                painter.galley(
-                                    Pos2::new(
-                                        (plot_left - 10.0 - g.size().x).max(stage_rect.min.x + 6.0),
-                                        y - g.size().y * 0.5,
-                                    ),
-                                    g,
-                                    sub_ink,
-                                );
-                            }
-                            cur_cm += step_cm;
-                        }
-
-                        // Vertical ruler spine
-                        painter.line_segment(
-                            [Pos2::new(plot_left, plot_top), Pos2::new(plot_left, ground_y)],
-                            Stroke::new(1.0_f32, axis_col),
-                        );
-
-                        // Horizontal dashed guide line at the target measurement's exact top height
-                        let target_h_px = ((vis.target_cm * px_per_cm) as f32).max(2.0);
-                        let target_top_y = ground_y - target_h_px;
-                        let mut dx = plot_left;
-                        while dx < plot_right {
-                            let seg_end = (dx + 6.0).min(plot_right);
-                            painter.line_segment(
-                                [Pos2::new(dx, target_top_y), Pos2::new(seg_end, target_top_y)],
-                                Stroke::new(1.2_f32, target_accent),
-                            );
-                            dx += 11.0;
-                        }
-
-                        // Lay out slots evenly: [Target] + [Custom Refs] + [Built-in Refs]
-                        let total_items = 1 + active_custom_refs.len() + active_refs.len();
-                        let slot_w = plot_w / (total_items as f32);
-                        let max_item_w = (slot_w * 0.78).max(16.0);
-
-                        // 1. Paint Target Measurement Silhouette (slot 0)
+                        // 1. Target Measurement item
                         {
-                            let cx = plot_left + slot_w * 0.5;
                             let remote_tex = if vis.use_remote_image {
                                 match &vis.remote_image_state {
                                     RemoteImageState::Ready {
@@ -990,75 +803,32 @@ pub fn show_visualize_modal(
                             } else {
                                 None
                             };
-                            let custom_tex = if remote_tex.is_some() {
-                                remote_tex
+                            let (texture, aspect) = if let Some(rt) = remote_tex {
+                                rt
+                            } else if let Some(ct) = vis
+                                .custom_target_preset_id
+                                .as_ref()
+                                .and_then(|cid| {
+                                    general
+                                        .custom_visualiser_presets
+                                        .iter()
+                                        .find(|p| &p.id == cid)
+                                })
+                                .and_then(|p| {
+                                    get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                })
+                            {
+                                ct
                             } else {
-                                vis.custom_target_preset_id
-                                    .as_ref()
-                                    .and_then(|cid| {
-                                        general
-                                            .custom_visualiser_presets
-                                            .iter()
-                                            .find(|p| &p.id == cid)
-                                    })
-                                    .and_then(|p| {
-                                        get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
-                                    })
+                                let def = target_shape_svg(vis.target_shape);
+                                (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
                             };
-                            if let Some((tex, aspect)) = custom_tex {
-                                paint_textured_silhouette(
-                                    &painter,
-                                    &tex,
-                                    aspect,
-                                    cx,
-                                    ground_y,
-                                    target_h_px,
-                                    max_item_w,
-                                );
-                            } else {
-                                paint_svg_silhouette(
-                                    ui.ctx(),
-                                    &painter,
-                                    target_shape_svg(vis.target_shape),
-                                    cx,
-                                    ground_y,
-                                    target_h_px,
-                                    max_item_w,
-                                );
-                            }
 
-                            // Small accent measurement cap above target silhouette
-                            let cap_lbl = vis.label.clone();
-                            let cap_g = painter.layout_no_wrap(
-                                cap_lbl,
-                                egui::FontId::new(11.5, bold_font_family()),
-                                target_accent,
-                            );
-                            painter.galley(
-                                Pos2::new(
-                                    cx - cap_g.size().x * 0.5,
-                                    (target_top_y - cap_g.size().y - 3.0).max(stage_rect.min.y + 4.0),
-                                ),
-                                cap_g,
-                                target_accent,
-                            );
-
-                            // Bottom caption
-                            let caption_title = vis
+                            let title = vis
                                 .subject
                                 .clone()
                                 .unwrap_or_else(|| vis.label.clone());
-                            let name_g = painter.layout_no_wrap(
-                                caption_title,
-                                egui::FontId::new(11.5, bold_font_family()),
-                                target_accent,
-                            );
-                            painter.galley(
-                                Pos2::new(cx - name_g.size().x * 0.5, ground_y + 7.0),
-                                name_g,
-                                target_accent,
-                            );
-                            let dim_text = if vis.subject.is_some() {
+                            let subtitle = if vis.subject.is_some() {
                                 format!(
                                     "{} • {} ({})",
                                     vis.label,
@@ -1072,112 +842,69 @@ pub fn show_visualize_modal(
                                     format_short_imperial(vis.target_cm)
                                 )
                             };
-                            let dim_g = painter.layout_no_wrap(
-                                dim_text,
-                                egui::FontId::proportional(10.0),
-                                sub_ink,
-                            );
-                            painter.galley(
-                                Pos2::new(cx - dim_g.size().x * 0.5, ground_y + 23.0),
-                                dim_g,
-                                sub_ink,
-                            );
+                            stage_items.push(StageItem {
+                                title,
+                                subtitle,
+                                top_cap: Some(vis.label.clone()),
+                                height_cm: vis.target_cm,
+                                texture,
+                                aspect,
+                                is_target: true,
+                            });
                         }
 
-                        // 2. Paint Custom Preset Reference Silhouettes
-                        for (i, preset) in active_custom_refs.iter().enumerate() {
-                            let cx = plot_left + slot_w * (i as f32 + 1.5);
-                            let h_px = ((preset.height_cm * px_per_cm) as f32).max(2.0);
-                            if let Some((tex, aspect)) =
-                                get_or_load_custom_preset_texture(ui.ctx(), &preset.image_path)
-                            {
-                                paint_textured_silhouette(
-                                    &painter,
-                                    &tex,
-                                    aspect,
-                                    cx,
-                                    ground_y,
-                                    h_px,
-                                    max_item_w,
-                                );
-                            } else {
-                                paint_svg_silhouette(
-                                    ui.ctx(),
-                                    &painter,
-                                    svg_silhouettes::SVG_BOX_PILLAR,
-                                    cx,
-                                    ground_y,
-                                    h_px,
-                                    max_item_w,
-                                );
-                            }
-
-                            let name_g = painter.layout_no_wrap(
-                                preset.name.clone(),
-                                egui::FontId::new(11.0, bold_font_family()),
-                                ink_col,
-                            );
-                            painter.galley(
-                                Pos2::new(cx - name_g.size().x * 0.5, ground_y + 7.0),
-                                name_g,
-                                ink_col,
-                            );
-                            let dim_g = painter.layout_no_wrap(
-                                format!(
+                        // 2. Selected Custom Preset items
+                        for preset in general
+                            .custom_visualiser_presets
+                            .iter()
+                            .filter(|p| vis.selected_custom_refs.contains(&p.id))
+                        {
+                            let (texture, aspect) = get_or_load_custom_preset_texture(
+                                ui.ctx(),
+                                &preset.image_path,
+                            )
+                            .unwrap_or_else(|| {
+                                let def = svg_silhouettes::SVG_BOX_PILLAR;
+                                (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
+                            });
+                            stage_items.push(StageItem {
+                                title: preset.name.clone(),
+                                subtitle: format!(
                                     "{} ({})",
                                     format_short_metric(preset.height_cm),
                                     format_short_imperial(preset.height_cm)
                                 ),
-                                egui::FontId::proportional(10.0),
-                                sub_ink,
-                            );
-                            painter.galley(
-                                Pos2::new(cx - dim_g.size().x * 0.5, ground_y + 23.0),
-                                dim_g,
-                                sub_ink,
-                            );
+                                top_cap: None,
+                                height_cm: preset.height_cm,
+                                texture,
+                                aspect,
+                                is_target: false,
+                            });
                         }
 
-                        // 3. Paint Built-in Reference Object SVG Silhouettes
-                        let builtin_offset = active_custom_refs.len();
-                        for (i, spec) in active_refs.iter().enumerate() {
-                            let cx = plot_left + slot_w * ((builtin_offset + i) as f32 + 1.5);
-                            let h_px = ((spec.height_cm * px_per_cm) as f32).max(2.0);
-                            paint_svg_silhouette(
-                                ui.ctx(),
-                                &painter,
-                                ref_object_svg(spec.kind),
-                                cx,
-                                ground_y,
-                                h_px,
-                                max_item_w,
-                            );
-
-                            let name_g = painter.layout_no_wrap(
-                                spec.name.to_string(),
-                                egui::FontId::new(11.0, bold_font_family()),
-                                ink_col,
-                            );
-                            painter.galley(
-                                Pos2::new(cx - name_g.size().x * 0.5, ground_y + 7.0),
-                                name_g,
-                                ink_col,
-                            );
-                            let dim_g = painter.layout_no_wrap(
-                                format!(
+                        // 3. Selected Built-in Reference Objects
+                        for spec in REF_OBJECTS
+                            .iter()
+                            .filter(|r| vis.selected_refs.contains(&r.kind))
+                        {
+                            let def = ref_object_svg(spec.kind);
+                            let texture = get_or_rasterize_silhouette(ui.ctx(), def);
+                            stage_items.push(StageItem {
+                                title: spec.name.to_string(),
+                                subtitle: format!(
                                     "{} ({})",
                                     format_short_metric(spec.height_cm),
                                     format_short_imperial(spec.height_cm)
                                 ),
-                                egui::FontId::proportional(10.0),
-                                sub_ink,
-                            );
-                            painter.galley(
-                                Pos2::new(cx - dim_g.size().x * 0.5, ground_y + 23.0),
-                                dim_g,
-                                sub_ink,
-                            );
+                                top_cap: None,
+                                height_cm: spec.height_cm,
+                                texture,
+                                aspect: def.aspect(),
+                                is_target: false,
+                            });
                         }
+
+                        paint_comparison_stage(&painter, stage_rect, vis.target_cm, &stage_items);
                     },
                 );
             });
