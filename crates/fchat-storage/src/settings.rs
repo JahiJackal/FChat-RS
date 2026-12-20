@@ -582,14 +582,22 @@ impl SettingsStore {
         }
     }
 
-    /// Store password in OS keyring if available, falling back to an obfuscated file in data_dir.
+    /// Store password persistently.
+    /// - On Windows/macOS, stores in the persistent OS Credential Manager / Keychain (falling back
+    ///   to an owner-only file in `data_dir`).
+    /// - On Linux, `keyring`'s `linux-native` backend uses the volatile in-memory kernel `keyutils`
+    ///   keyring (cleared on reboot), so we always persist to the `0o600` file in `data_dir` as well.
     pub fn save_password(&self, account: &str, password: &str) {
         if let Ok(entry) = keyring::Entry::new("fchat-rs-flist", account) {
             if entry.set_password(password).is_ok() {
+                #[cfg(not(target_os = "linux"))]
                 return;
             }
         }
-        // Fallback when OS keyring daemon is unavailable
+        self.write_persistent_password_file(account, password);
+    }
+
+    fn write_persistent_password_file(&self, account: &str, password: &str) {
         let _ = fs::create_dir_all(&self.data_dir);
         let path = self
             .data_dir
@@ -612,18 +620,24 @@ impl SettingsStore {
         if account.is_empty() {
             return None;
         }
+        let path = self
+            .data_dir
+            .join(format!(".cred_{}", safe_path_component(account)));
         for service in ["fchat-rs-flist", "horizon-rs-flist"] {
             if let Ok(entry) = keyring::Entry::new(service, account) {
                 if let Ok(pw) = entry.get_password() {
                     if !pw.is_empty() {
+                        // On Linux, backfill volatile keyutils password to persistent 0600 file
+                        // so it survives the next reboot without re-entering.
+                        #[cfg(target_os = "linux")]
+                        if !path.exists() {
+                            self.write_persistent_password_file(account, &pw);
+                        }
                         return Some(pw);
                     }
                 }
             }
         }
-        let path = self
-            .data_dir
-            .join(format!(".cred_{}", safe_path_component(account)));
         let bytes = fs::read(&path).ok()?;
         let decoded: Vec<u8> = bytes
             .iter()
