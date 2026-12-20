@@ -3805,8 +3805,6 @@ fn show_recent_conversations(
     if let Some(name) = open_pm {
         let key = sess.ensure_private_conversation(&name);
         sess.select_conversation(&key);
-        modals.active = ActiveModal::None;
-        return;
     }
     if let Some(cid) = open_chan {
         let key = channel_conv_key(&cid);
@@ -3815,8 +3813,6 @@ fn show_recent_conversations(
         } else {
             sess.send_protocol(ClientCommand::Jch { channel: cid });
         }
-        modals.active = ActiveModal::None;
-        return;
     }
     if !open {
         modals.active = ActiveModal::None;
