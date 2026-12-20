@@ -5,6 +5,7 @@
 
 use crate::fonts::bold_font_family;
 use crate::modals::{show_centered_modal, ActiveModal, ModalStates};
+use crate::svg_silhouettes::{self, get_or_rasterize_silhouette, SvgSilhouetteDef};
 use crate::theme::ThemePalette;
 use egui::{Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Vec2};
 use std::collections::HashSet;
@@ -224,333 +225,60 @@ fn nice_grid_step_cm(max_cm: f64) -> f64 {
     (max_cm / 6.0).max(1.0)
 }
 
-/// Compute natural silhouette width/height ratio so each object keeps a recognizable real-world shape.
-fn target_shape_aspect(shape: TargetShape) -> f32 {
+fn target_shape_svg(shape: TargetShape) -> SvgSilhouetteDef {
     match shape {
-        TargetShape::Male => 0.34,
-        TargetShape::Female => 0.30,
-        TargetShape::Cylinder => 0.24,
-        TargetShape::BoxPillar => 0.28,
-        TargetShape::Sphere => 1.0,
+        TargetShape::Male => svg_silhouettes::SVG_HUMAN_MALE,
+        TargetShape::Female => svg_silhouettes::SVG_HUMAN_FEMALE,
+        TargetShape::Cylinder => svg_silhouettes::SVG_CYLINDER,
+        TargetShape::BoxPillar => svg_silhouettes::SVG_BOX_PILLAR,
+        TargetShape::Sphere => svg_silhouettes::SVG_SPHERE,
     }
 }
 
-fn ref_object_aspect(kind: RefObjectKind) -> f32 {
+fn ref_object_svg(kind: RefObjectKind) -> SvgSilhouetteDef {
     match kind {
-        RefObjectKind::SodaCan => 0.54,
-        RefObjectKind::Smartphone => 0.49,
-        RefObjectKind::SodaBottle500 => 0.33,
-        RefObjectKind::HouseCat => 1.05,
-        RefObjectKind::Ruler1Ft => 0.14,
-        RefObjectKind::SodaBottle2L => 0.36,
-        RefObjectKind::BaseballBat => 0.11,
-        RefObjectKind::CarSedan => 2.75,
-        RefObjectKind::AvgFemale => 0.30,
-        RefObjectKind::AvgMale => 0.34,
-        RefObjectKind::Doorway => 0.46,
-        RefObjectKind::SchoolBus => 2.8,
-        RefObjectKind::Elephant => 1.45,
-        RefObjectKind::Giraffe => 0.56,
-        RefObjectKind::TwoStoryHouse => 1.35,
-        RefObjectKind::StatueOfLiberty => 0.36,
-        RefObjectKind::BigBen => 0.18,
-        RefObjectKind::GreatPyramid => 1.58,
-        RefObjectKind::EiffelTower => 0.38,
-        RefObjectKind::EmpireState => 0.22,
-        RefObjectKind::BurjKhalifa => 0.19,
+        RefObjectKind::SodaCan => svg_silhouettes::SVG_SODA_CAN,
+        RefObjectKind::Smartphone => svg_silhouettes::SVG_SMARTPHONE,
+        RefObjectKind::SodaBottle500 => svg_silhouettes::SVG_SODA_BOTTLE,
+        RefObjectKind::HouseCat => svg_silhouettes::SVG_HOUSE_CAT,
+        RefObjectKind::Ruler1Ft => svg_silhouettes::SVG_RULER,
+        RefObjectKind::SodaBottle2L => svg_silhouettes::SVG_SODA_BOTTLE_2L,
+        RefObjectKind::BaseballBat => svg_silhouettes::SVG_BASEBALL_BAT,
+        RefObjectKind::CarSedan => svg_silhouettes::SVG_CAR_SEDAN,
+        RefObjectKind::AvgFemale => svg_silhouettes::SVG_HUMAN_FEMALE,
+        RefObjectKind::AvgMale => svg_silhouettes::SVG_HUMAN_MALE,
+        RefObjectKind::Doorway => svg_silhouettes::SVG_DOORWAY,
+        RefObjectKind::SchoolBus => svg_silhouettes::SVG_SCHOOL_BUS,
+        RefObjectKind::Elephant => svg_silhouettes::SVG_ELEPHANT,
+        RefObjectKind::Giraffe => svg_silhouettes::SVG_GIRAFFE,
+        RefObjectKind::TwoStoryHouse => svg_silhouettes::SVG_TWO_STORY_HOUSE,
+        RefObjectKind::StatueOfLiberty => svg_silhouettes::SVG_STATUE_OF_LIBERTY,
+        RefObjectKind::BigBen => svg_silhouettes::SVG_BIG_BEN,
+        RefObjectKind::GreatPyramid => svg_silhouettes::SVG_GREAT_PYRAMID,
+        RefObjectKind::EiffelTower => svg_silhouettes::SVG_EIFFEL_TOWER,
+        RefObjectKind::EmpireState => svg_silhouettes::SVG_EMPIRE_STATE,
+        RefObjectKind::BurjKhalifa => svg_silhouettes::SVG_BURJ_KHALIFA,
     }
 }
 
-/// Helper to transform normalized `(u in -0.5..=0.5, v in 0.0..=1.0)` coordinates (v=0 top, v=1 ground)
-/// into screen coordinates anchored at `(cx, ground_y)` with dimensions `(w, h)`.
-fn norm_poly(cx: f32, ground_y: f32, w: f32, h: f32, pts: &[(f32, f32)]) -> Vec<Pos2> {
-    let top_y = ground_y - h;
-    pts.iter()
-        .map(|&(u, v)| Pos2::new(cx + u * w, top_y + v * h))
-        .collect()
-}
-
-fn paint_poly(painter: &egui::Painter, cx: f32, ground_y: f32, w: f32, h: f32, pts: &[(f32, f32)], col: Color32) {
-    let poly = norm_poly(cx, ground_y, w, h, pts);
-    painter.add(egui::Shape::convex_polygon(poly, col, Stroke::NONE));
-}
-
-fn paint_human_male(painter: &egui::Painter, cx: f32, ground_y: f32, w: f32, h: f32, col: Color32) {
-    let top_y = ground_y - h;
-    // Head
-    painter.circle_filled(Pos2::new(cx, top_y + h * 0.068), (h * 0.064).max(1.5), col);
-    // Neck
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.10, 0.12), (0.10, 0.12), (0.12, 0.175), (-0.12, 0.175)], col);
-    // Torso (broad shoulders tapering to hips)
-    paint_poly(
-        painter, cx, ground_y, w, h,
-        &[(-0.36, 0.17), (0.36, 0.17), (0.28, 0.48), (-0.28, 0.48)],
-        col,
-    );
-    // Pelvis
-    paint_poly(
-        painter, cx, ground_y, w, h,
-        &[(-0.28, 0.47), (0.28, 0.47), (0.25, 0.55), (-0.25, 0.55)],
-        col,
-    );
-    // Left & right arms
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.46, 0.18), (-0.32, 0.18), (-0.36, 0.52), (-0.48, 0.52)], col);
-    paint_poly(painter, cx, ground_y, w, h, &[(0.32, 0.18), (0.46, 0.18), (0.48, 0.52), (0.36, 0.52)], col);
-    // Left & right legs
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.25, 0.54), (-0.04, 0.54), (-0.08, 0.96), (-0.23, 0.96)], col);
-    paint_poly(painter, cx, ground_y, w, h, &[(0.04, 0.54), (0.25, 0.54), (0.23, 0.96), (0.08, 0.96)], col);
-    // Feet
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.27, 0.955), (-0.07, 0.955), (-0.07, 1.0), (-0.28, 1.0)], col);
-    paint_poly(painter, cx, ground_y, w, h, &[(0.07, 0.955), (0.27, 0.955), (0.28, 1.0), (0.07, 1.0)], col);
-}
-
-fn paint_human_female(painter: &egui::Painter, cx: f32, ground_y: f32, w: f32, h: f32, col: Color32) {
-    let top_y = ground_y - h;
-    // Head + hair contour
-    painter.circle_filled(Pos2::new(cx, top_y + h * 0.068), (h * 0.062).max(1.5), col);
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.22, 0.06), (0.22, 0.06), (0.25, 0.17), (-0.25, 0.17)], col);
-    // Neck
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.08, 0.12), (0.08, 0.12), (0.10, 0.175), (-0.10, 0.175)], col);
-    // Upper torso (shoulders to waist)
-    paint_poly(
-        painter, cx, ground_y, w, h,
-        &[(-0.32, 0.175), (0.32, 0.175), (0.20, 0.42), (-0.20, 0.42)],
-        col,
-    );
-    // Waist to hips
-    paint_poly(
-        painter, cx, ground_y, w, h,
-        &[(-0.20, 0.41), (0.20, 0.41), (0.31, 0.55), (-0.31, 0.55)],
-        col,
-    );
-    // Arms
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.42, 0.185), (-0.30, 0.185), (-0.37, 0.51), (-0.46, 0.51)], col);
-    paint_poly(painter, cx, ground_y, w, h, &[(0.30, 0.185), (0.42, 0.185), (0.46, 0.51), (0.37, 0.51)], col);
-    // Legs
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.26, 0.54), (-0.03, 0.54), (-0.07, 0.96), (-0.20, 0.96)], col);
-    paint_poly(painter, cx, ground_y, w, h, &[(0.03, 0.54), (0.26, 0.54), (0.20, 0.96), (0.07, 0.96)], col);
-    // Feet
-    paint_poly(painter, cx, ground_y, w, h, &[(-0.23, 0.955), (-0.06, 0.955), (-0.06, 1.0), (-0.24, 1.0)], col);
-    paint_poly(painter, cx, ground_y, w, h, &[(0.06, 0.955), (0.23, 0.955), (0.24, 1.0), (0.06, 1.0)], col);
-}
-
-fn paint_target_shape(
+fn paint_svg_silhouette(
+    ctx: &egui::Context,
     painter: &egui::Painter,
-    shape: TargetShape,
+    def: SvgSilhouetteDef,
     cx: f32,
     ground_y: f32,
-    w: f32,
-    h: f32,
-    col: Color32,
+    h_px: f32,
+    max_w: f32,
 ) {
-    let top_y = ground_y - h;
-    match shape {
-        TargetShape::Male => paint_human_male(painter, cx, ground_y, w, h, col),
-        TargetShape::Female => paint_human_female(painter, cx, ground_y, w, h, col),
-        TargetShape::Cylinder => {
-            let r = Rect::from_min_max(Pos2::new(cx - w * 0.5, top_y), Pos2::new(cx + w * 0.5, ground_y));
-            painter.rect_filled(r, (w * 0.45).min(h * 0.25), col);
-        }
-        TargetShape::BoxPillar => {
-            let r = Rect::from_min_max(Pos2::new(cx - w * 0.5, top_y), Pos2::new(cx + w * 0.5, ground_y));
-            painter.rect_filled(r, 2.0, col);
-        }
-        TargetShape::Sphere => {
-            let rad = (h * 0.5).max(1.5);
-            painter.circle_filled(Pos2::new(cx, ground_y - rad), rad, col);
-        }
-    }
-}
-
-fn paint_ref_object(
-    painter: &egui::Painter,
-    kind: RefObjectKind,
-    cx: f32,
-    ground_y: f32,
-    w: f32,
-    h: f32,
-    col: Color32,
-) {
-    let top_y = ground_y - h;
-    match kind {
-        RefObjectKind::SodaCan => {
-            // Top rim + tapered neck + cylindrical body + tapered base
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.38, 0.0), (0.38, 0.0), (0.40, 0.05), (-0.40, 0.05)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.38, 0.05), (0.38, 0.05), (0.50, 0.14), (-0.50, 0.14)], col);
-            let body = Rect::from_min_max(Pos2::new(cx - w * 0.5, top_y + h * 0.13), Pos2::new(cx + w * 0.5, top_y + h * 0.93));
-            painter.rect_filled(body, 1.5, col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.50, 0.92), (0.50, 0.92), (0.41, 1.0), (-0.41, 1.0)], col);
-        }
-        RefObjectKind::Smartphone => {
-            let r = Rect::from_min_max(Pos2::new(cx - w * 0.5, top_y), Pos2::new(cx + w * 0.5, ground_y));
-            painter.rect_filled(r, (w * 0.16).max(2.0), col);
-        }
-        RefObjectKind::SodaBottle500 | RefObjectKind::SodaBottle2L => {
-            // Cap
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.18, 0.0), (0.18, 0.0), (0.18, 0.07), (-0.18, 0.07)], col);
-            // Neck
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.15, 0.07), (0.15, 0.07), (0.20, 0.19), (-0.20, 0.19)], col);
-            // Shoulder
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.20, 0.18), (0.20, 0.18), (0.48, 0.34), (-0.48, 0.34)], col);
-            // Upper body -> subtle contoured waist -> lower body
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.48, 0.33), (0.48, 0.33), (0.42, 0.58), (-0.42, 0.58)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.42, 0.57), (0.42, 0.57), (0.50, 0.78), (-0.50, 0.78)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.50, 0.77), (0.50, 0.77), (0.46, 1.0), (-0.46, 1.0)], col);
-        }
-        RefObjectKind::HouseCat => {
-            // Sitting/standing cat silhouette
-            // Body
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.22, 0.42), (0.30, 0.42), (0.34, 0.78), (-0.26, 0.78)], col);
-            // Head + pointed ears
-            painter.circle_filled(Pos2::new(cx - w * 0.24, top_y + h * 0.28), (h * 0.16).max(1.5), col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.36, 0.22), (-0.33, 0.02), (-0.23, 0.18)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.22, 0.18), (-0.14, 0.02), (-0.11, 0.22)], col);
-            // Legs
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.25, 0.74), (-0.14, 0.74), (-0.15, 1.0), (-0.25, 1.0)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(0.16, 0.74), (0.29, 0.74), (0.28, 1.0), (0.17, 1.0)], col);
-            // Upright curved tail
-            paint_poly(painter, cx, ground_y, w, h, &[(0.28, 0.46), (0.44, 0.14), (0.50, 0.18), (0.34, 0.56)], col);
-        }
-        RefObjectKind::Ruler1Ft => {
-            let r = Rect::from_min_max(Pos2::new(cx - w * 0.5, top_y), Pos2::new(cx + w * 0.5, ground_y));
-            painter.rect_filled(r, 1.0, col);
-            // Subtle white inch notches on right edge
-            let bg = Color32::from_rgb(252, 252, 253);
-            for i in 1..12 {
-                let y = top_y + h * (i as f32 / 12.0);
-                let notch = if i % 3 == 0 { w * 0.42 } else { w * 0.25 };
-                painter.line_segment(
-                    [Pos2::new(cx + w * 0.5 - notch, y), Pos2::new(cx + w * 0.5, y)],
-                    Stroke::new(1.0_f32, bg),
-                );
-            }
-        }
-        RefObjectKind::BaseballBat => {
-            // Barrel -> taper -> handle -> knob
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.48, 0.02), (0.48, 0.02), (0.45, 0.42), (-0.45, 0.42)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.45, 0.41), (0.45, 0.41), (0.22, 0.94), (-0.22, 0.94)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.36, 0.94), (0.36, 0.94), (0.36, 1.0), (-0.36, 1.0)], col);
-        }
-        RefObjectKind::CarSedan => {
-            // Roof cabin
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.24, 0.0), (0.18, 0.0), (0.32, 0.40), (-0.36, 0.40)], col);
-            // Lower chassis
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.48, 0.38), (0.48, 0.38), (0.50, 0.78), (-0.50, 0.78)], col);
-            // Wheels
-            let wr = (h * 0.21).max(1.5);
-            painter.circle_filled(Pos2::new(cx - w * 0.30, ground_y - wr), wr, col);
-            painter.circle_filled(Pos2::new(cx + w * 0.30, ground_y - wr), wr, col);
-        }
-        RefObjectKind::AvgFemale => paint_human_female(painter, cx, ground_y, w, h, col),
-        RefObjectKind::AvgMale => paint_human_male(painter, cx, ground_y, w, h, col),
-        RefObjectKind::Doorway => {
-            let outer = Rect::from_min_max(Pos2::new(cx - w * 0.5, top_y), Pos2::new(cx + w * 0.5, ground_y));
-            painter.rect_filled(outer, 2.0, col);
-            // White doorknob dot
-            painter.circle_filled(
-                Pos2::new(cx + w * 0.34, top_y + h * 0.52),
-                (w * 0.055).max(1.2),
-                Color32::from_rgb(252, 252, 253),
-            );
-        }
-        RefObjectKind::SchoolBus => {
-            let body = Rect::from_min_max(Pos2::new(cx - w * 0.48, top_y), Pos2::new(cx + w * 0.38, top_y + h * 0.80));
-            painter.rect_filled(body, 3.0, col);
-            // Hood
-            paint_poly(painter, cx, ground_y, w, h, &[(0.35, 0.38), (0.50, 0.44), (0.50, 0.80), (0.35, 0.80)], col);
-            let wr = (h * 0.17).max(1.5);
-            painter.circle_filled(Pos2::new(cx - w * 0.28, ground_y - wr), wr, col);
-            painter.circle_filled(Pos2::new(cx + w * 0.32, ground_y - wr), wr, col);
-        }
-        RefObjectKind::Elephant => {
-            // Domed back & torso
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.34, 0.16), (0.18, 0.04), (0.42, 0.26), (0.38, 0.64), (-0.36, 0.64)], col);
-            // Head + big ear
-            painter.circle_filled(Pos2::new(cx - w * 0.30, top_y + h * 0.28), (h * 0.20).max(1.5), col);
-            // Trunk curving down
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.46, 0.28), (-0.36, 0.28), (-0.42, 0.86), (-0.50, 0.82)], col);
-            // 4 sturdy legs
-            for &lx in &[-0.30_f32, -0.14, 0.14, 0.30] {
-                paint_poly(painter, cx, ground_y, w, h, &[(lx - 0.06, 0.60), (lx + 0.06, 0.60), (lx + 0.05, 1.0), (lx - 0.05, 1.0)], col);
-            }
-        }
-        RefObjectKind::Giraffe => {
-            // Head + ossicones
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.32, 0.02), (-0.08, 0.02), (-0.06, 0.10), (-0.36, 0.08)], col);
-            // Long angled neck
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.22, 0.06), (-0.08, 0.06), (0.04, 0.48), (-0.14, 0.50)], col);
-            // Sloped body
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.14, 0.46), (0.34, 0.54), (0.32, 0.68), (-0.12, 0.64)], col);
-            // Long thin legs
-            for &lx in &[-0.10_f32, 0.0, 0.20, 0.30] {
-                paint_poly(painter, cx, ground_y, w, h, &[(lx - 0.035, 0.62), (lx + 0.035, 0.62), (lx + 0.025, 1.0), (lx - 0.025, 1.0)], col);
-            }
-        }
-        RefObjectKind::TwoStoryHouse => {
-            // Pitched roof
-            paint_poly(painter, cx, ground_y, w, h, &[(0.0, 0.0), (0.50, 0.36), (-0.50, 0.36)], col);
-            // Chimney
-            paint_poly(painter, cx, ground_y, w, h, &[(0.22, 0.06), (0.34, 0.06), (0.34, 0.28), (0.22, 0.28)], col);
-            // Walls
-            let walls = Rect::from_min_max(Pos2::new(cx - w * 0.44, top_y + h * 0.35), Pos2::new(cx + w * 0.44, ground_y));
-            painter.rect_filled(walls, 1.0, col);
-        }
-        RefObjectKind::StatueOfLiberty => {
-            // Torch + raised arm
-            paint_poly(painter, cx, ground_y, w, h, &[(0.10, 0.0), (0.22, 0.0), (0.20, 0.10), (0.12, 0.10)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(0.10, 0.09), (0.20, 0.09), (0.14, 0.26), (0.04, 0.26)], col);
-            // Crowned head + robed figure
-            painter.circle_filled(Pos2::new(cx, top_y + h * 0.19), (h * 0.032).max(1.2), col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.14, 0.23), (0.14, 0.23), (0.22, 0.56), (-0.22, 0.56)], col);
-            // Pedestal
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.34, 0.56), (0.34, 0.56), (0.42, 0.90), (-0.42, 0.90)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.50, 0.90), (0.50, 0.90), (0.50, 1.0), (-0.50, 1.0)], col);
-        }
-        RefObjectKind::BigBen => {
-            // Spire
-            paint_poly(painter, cx, ground_y, w, h, &[(0.0, 0.0), (0.36, 0.26), (-0.36, 0.26)], col);
-            // Clock section + shaft
-            let shaft = Rect::from_min_max(Pos2::new(cx - w * 0.38, top_y + h * 0.25), Pos2::new(cx + w * 0.38, ground_y));
-            painter.rect_filled(shaft, 1.0, col);
-            // White clock face circle
-            painter.circle_filled(
-                Pos2::new(cx, top_y + h * 0.36),
-                (w * 0.24).max(1.5),
-                Color32::from_rgb(252, 252, 253),
-            );
-        }
-        RefObjectKind::GreatPyramid => {
-            paint_poly(painter, cx, ground_y, w, h, &[(0.0, 0.0), (0.50, 1.0), (-0.50, 1.0)], col);
-        }
-        RefObjectKind::EiffelTower => {
-            // Antenna + top spire
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.025, 0.0), (0.025, 0.0), (0.04, 0.14), (-0.04, 0.14)], col);
-            // Upper shaft
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.06, 0.14), (0.06, 0.14), (0.16, 0.60), (-0.16, 0.60)], col);
-            // Flared lower legs
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.18, 0.59), (0.18, 0.59), (0.50, 1.0), (-0.50, 1.0)], col);
-            // Iconic bottom arch cutout in canvas white
-            let bg = Color32::from_rgb(252, 252, 253);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.18, 0.84), (0.18, 0.84), (0.28, 1.0), (-0.28, 1.0)], bg);
-        }
-        RefObjectKind::EmpireState => {
-            // Spire
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.025, 0.0), (0.025, 0.0), (0.04, 0.18), (-0.04, 0.18)], col);
-            // Stepped Art Deco tiers
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.12, 0.18), (0.12, 0.18), (0.14, 0.28), (-0.14, 0.28)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.24, 0.28), (0.24, 0.28), (0.24, 0.78), (-0.24, 0.78)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.38, 0.78), (0.38, 0.78), (0.38, 0.90), (-0.38, 0.90)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.50, 0.90), (0.50, 0.90), (0.50, 1.0), (-0.50, 1.0)], col);
-        }
-        RefObjectKind::BurjKhalifa => {
-            // Needle spire + iconic stepped tapering setbacks
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.015, 0.0), (0.015, 0.0), (0.03, 0.24), (-0.03, 0.24)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.07, 0.24), (0.07, 0.24), (0.09, 0.44), (-0.09, 0.44)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.16, 0.44), (0.16, 0.44), (0.19, 0.65), (-0.19, 0.65)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.28, 0.65), (0.28, 0.65), (0.32, 0.84), (-0.32, 0.84)], col);
-            paint_poly(painter, cx, ground_y, w, h, &[(-0.46, 0.84), (0.46, 0.84), (0.50, 1.0), (-0.50, 1.0)], col);
-        }
-    }
+    let tex = get_or_rasterize_silhouette(ctx, def);
+    let draw_h = h_px.max(2.0);
+    let draw_w = (draw_h * def.aspect()).clamp(2.0, max_w.max(2.0));
+    let rect = Rect::from_min_max(
+        Pos2::new(cx - draw_w * 0.5, ground_y - draw_h),
+        Pos2::new(cx + draw_w * 0.5, ground_y),
+    );
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    painter.image(tex.id(), rect, uv, Color32::WHITE);
 }
 
 /// Infer the most appropriate silhouette shape for a character's profile measurement
@@ -846,20 +574,17 @@ pub fn show_visualize_modal(
                         let slot_w = plot_w / (total_items as f32);
                         let max_item_w = (slot_w * 0.78).max(16.0);
 
-                        // 1. Paint Target Measurement Silhouette (slot 0)
+                        // 1. Paint Target Measurement SVG Silhouette (slot 0)
                         {
                             let cx = plot_left + slot_w * 0.5;
-                            let h_px = target_h_px;
-                            let w_px = (h_px * target_shape_aspect(vis.target_shape))
-                                .clamp(4.0, max_item_w);
-                            paint_target_shape(
+                            paint_svg_silhouette(
+                                ui.ctx(),
                                 &painter,
-                                vis.target_shape,
+                                target_shape_svg(vis.target_shape),
                                 cx,
                                 ground_y,
-                                w_px,
-                                h_px,
-                                ink_col,
+                                target_h_px,
+                                max_item_w,
                             );
 
                             // Small accent measurement cap above target silhouette
@@ -919,20 +644,18 @@ pub fn show_visualize_modal(
                             );
                         }
 
-                        // 2. Paint Reference Object Silhouettes (slots 1..N)
+                        // 2. Paint Reference Object SVG Silhouettes (slots 1..N)
                         for (i, spec) in active_refs.iter().enumerate() {
                             let cx = plot_left + slot_w * (i as f32 + 1.5);
                             let h_px = ((spec.height_cm * px_per_cm) as f32).max(2.0);
-                            let w_px = (h_px * ref_object_aspect(spec.kind))
-                                .clamp(3.0, max_item_w);
-                            paint_ref_object(
+                            paint_svg_silhouette(
+                                ui.ctx(),
                                 &painter,
-                                spec.kind,
+                                ref_object_svg(spec.kind),
                                 cx,
                                 ground_y,
-                                w_px,
                                 h_px,
-                                ink_col,
+                                max_item_w,
                             );
 
                             let name_g = painter.layout_no_wrap(

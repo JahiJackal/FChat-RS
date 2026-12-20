@@ -22,6 +22,7 @@ mod settings_modal;
 mod sidebar_list;
 mod spellcheck;
 mod status_modal;
+mod svg_silhouettes;
 mod theme;
 mod unit_convert;
 mod updater;
