@@ -700,6 +700,14 @@ fn render_search_results_view(
                                                 BBCodeAction::TogglePinEIcon(e) => {
                                                     actions.push(ModalAction::TogglePinEIcon(e));
                                                 }
+                                                BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                                    actions.push(
+                                                        ModalAction::VisualizeMeasurement {
+                                                            label,
+                                                            cm,
+                                                        },
+                                                    );
+                                                }
                                             }
                                         }
                                     } else {

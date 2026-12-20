@@ -22,6 +22,9 @@ fn push_log_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::OpenUrl(u) => actions.push(ModalAction::OpenUrl(u)),
         BBCodeAction::OpenMediaLightbox(u) => actions.push(ModalAction::OpenMediaLightbox(u)),
         BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
+        BBCodeAction::VisualizeMeasurement { label, cm } => {
+            actions.push(ModalAction::VisualizeMeasurement { label, cm });
+        }
     }
 }
 

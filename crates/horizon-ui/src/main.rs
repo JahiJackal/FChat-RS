@@ -27,6 +27,7 @@ mod unit_convert;
 mod updater;
 mod uploader;
 mod user_list;
+mod visualize_modal;
 
 use app::HorizonApp;
 

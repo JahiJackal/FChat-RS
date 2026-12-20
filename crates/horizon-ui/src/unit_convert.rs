@@ -7,7 +7,7 @@ use egui::{Galley, Pos2, RichText, Stroke, Ui};
 use regex::Regex;
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MeasurementMatch {
     pub byte_start: usize,
     pub byte_end: usize,
@@ -15,6 +15,8 @@ pub struct MeasurementMatch {
     pub char_end: usize,
     pub original: String,
     pub converted: String,
+    /// Exact length in centimeters (Some for length measurements, None for weights).
+    pub length_cm: Option<f64>,
 }
 
 fn fmt_trimmed(val: f64, decimals: usize) -> String {
@@ -146,8 +148,8 @@ fn trim_match_bounds(text: &str, m_start: usize, m_end: usize, num_start: usize)
     (start, end)
 }
 
-fn overlaps(existing: &[(usize, usize, String)], start: usize, end: usize) -> bool {
-    existing.iter().any(|&(s, e, _)| start < e && end > s)
+fn overlaps(existing: &[(usize, usize, String, Option<f64>)], start: usize, end: usize) -> bool {
+    existing.iter().any(|&(s, e, _, _)| start < e && end > s)
 }
 
 /// Find all non-overlapping Imperial and Metric measurements in `text` with their conversions.
@@ -157,7 +159,7 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
     }
 
     let rx = regexes();
-    let mut raw: Vec<(usize, usize, String)> = Vec::new();
+    let mut raw: Vec<(usize, usize, String, Option<f64>)> = Vec::new();
 
     // 1. Compound feet + inches (quote syntax: 1'6", 5' 10", 5'10)
     for cap in rx.ft_in_sym.captures_iter(text) {
@@ -172,7 +174,12 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
             if ft >= 0.0 && ft <= 1000.0 && inc >= 0.0 && inc < 120.0 {
                 let total_in = ft * 12.0 + inc;
                 if total_in > 0.0 {
-                    raw.push((start, end, format_inches_to_metric(total_in)));
+                    raw.push((
+                        start,
+                        end,
+                        format_inches_to_metric(total_in),
+                        Some(total_in * 2.54),
+                    ));
                 }
             }
         }
@@ -191,7 +198,12 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
             if ft >= 0.0 && ft <= 1000.0 && inc >= 0.0 && inc < 120.0 {
                 let total_in = ft * 12.0 + inc;
                 if total_in > 0.0 {
-                    raw.push((start, end, format_inches_to_metric(total_in)));
+                    raw.push((
+                        start,
+                        end,
+                        format_inches_to_metric(total_in),
+                        Some(total_in * 2.54),
+                    ));
                 }
             }
         }
@@ -207,7 +219,13 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         }
         if let Ok(ft) = g_ft.as_str().parse::<f64>() {
             if ft > 0.0 && ft <= 10000.0 {
-                raw.push((start, end, format_inches_to_metric(ft * 12.0)));
+                let total_in = ft * 12.0;
+                raw.push((
+                    start,
+                    end,
+                    format_inches_to_metric(total_in),
+                    Some(total_in * 2.54),
+                ));
             }
         }
     }
@@ -222,7 +240,12 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         }
         if let Ok(inc) = g_in.as_str().parse::<f64>() {
             if inc > 0.0 && inc <= 10000.0 {
-                raw.push((start, end, format_inches_to_metric(inc)));
+                raw.push((
+                    start,
+                    end,
+                    format_inches_to_metric(inc),
+                    Some(inc * 2.54),
+                ));
             }
         }
     }
@@ -245,7 +268,12 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         }
         if let Ok(inc) = g_in.as_str().parse::<f64>() {
             if inc > 0.0 && inc <= 10000.0 {
-                raw.push((start, end, format_inches_to_metric(inc)));
+                raw.push((
+                    start,
+                    end,
+                    format_inches_to_metric(inc),
+                    Some(inc * 2.54),
+                ));
             }
         }
     }
@@ -260,7 +288,7 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         }
         if let Ok(cm) = g_cm.as_str().parse::<f64>() {
             if cm > 0.0 && cm <= 100_000.0 {
-                raw.push((start, end, format_cm_to_imperial(cm)));
+                raw.push((start, end, format_cm_to_imperial(cm), Some(cm)));
             }
         }
     }
@@ -275,7 +303,8 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         }
         if let Ok(mm) = g_mm.as_str().parse::<f64>() {
             if mm > 0.0 && mm <= 1_000_000.0 {
-                raw.push((start, end, format_cm_to_imperial(mm / 10.0)));
+                let cm = mm / 10.0;
+                raw.push((start, end, format_cm_to_imperial(cm), Some(cm)));
             }
         }
     }
@@ -290,7 +319,8 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         }
         if let Ok(m) = g_m.as_str().parse::<f64>() {
             if m > 0.0 && m <= 10_000.0 {
-                raw.push((start, end, format_cm_to_imperial(m * 100.0)));
+                let cm = m * 100.0;
+                raw.push((start, end, format_cm_to_imperial(cm), Some(cm)));
             }
         }
     }
@@ -306,7 +336,7 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         if let Ok(lb) = g_lb.as_str().parse::<f64>() {
             if lb > 0.0 && lb <= 100_000.0 {
                 let kg = lb * 0.45359237;
-                raw.push((start, end, format!("{} kg", fmt_trimmed(kg, 1))));
+                raw.push((start, end, format!("{} kg", fmt_trimmed(kg, 1)), None));
             }
         }
     }
@@ -322,7 +352,7 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         if let Ok(kg) = g_kg.as_str().parse::<f64>() {
             if kg > 0.0 && kg <= 100_000.0 {
                 let lb = kg * 2.20462262;
-                raw.push((start, end, format!("{} lbs", fmt_trimmed(lb, 1))));
+                raw.push((start, end, format!("{} lbs", fmt_trimmed(lb, 1)), None));
             }
         }
     }
@@ -331,7 +361,7 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
         return Vec::new();
     }
 
-    raw.sort_by_key(|(s, _, _)| *s);
+    raw.sort_by_key(|(s, _, _, _)| *s);
 
     // Precompute byte -> char mapping once
     let mut byte_to_char = vec![0usize; text.len() + 1];
@@ -346,13 +376,14 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
     byte_to_char[text.len()] = ci;
 
     raw.into_iter()
-        .map(|(byte_start, byte_end, converted)| MeasurementMatch {
+        .map(|(byte_start, byte_end, converted, length_cm)| MeasurementMatch {
             byte_start,
             byte_end,
             char_start: byte_to_char[byte_start],
             char_end: byte_to_char[byte_end],
             original: text[byte_start..byte_end].to_string(),
             converted,
+            length_cm,
         })
         .collect()
 }
@@ -438,14 +469,56 @@ pub fn show_measurement_hover_on_galley(
     );
 }
 
-/// Render a wrapped label (used in Profile Info tab & Sidebar fields) that automatically shows
-/// Imperial <-> Metric conversion tooltips when hovering over any measurement inside `text`.
+/// Capture any length measurement right-clicked inside `galley` so the context menu can offer
+/// a "Visualise" option even after the mouse moves into the popup menu.
+pub fn capture_rclick_length_measurement(
+    ui: &Ui,
+    resp: &egui::Response,
+    galley_pos: Pos2,
+    galley: &Galley,
+    text: &str,
+) {
+    if !resp.secondary_clicked() {
+        return;
+    }
+    let key = resp.id.with("unit_rclick_len");
+    let found = ui
+        .ctx()
+        .input(|i| i.pointer.interact_pos())
+        .and_then(|pos| {
+            let local = pos - galley_pos;
+            let char_idx = galley
+                .cursor_from_pos(local)
+                .ccursor
+                .index
+                .min(text.chars().count());
+            find_measurement_at_char(text, char_idx)
+        })
+        .and_then(|m| m.length_cm.map(|cm| (m.original, cm)));
+
+    ui.ctx().data_mut(|d| {
+        if let Some(pair) = found {
+            d.insert_temp(key, pair);
+        } else {
+            d.remove_temp::<(String, f64)>(key);
+        }
+    });
+}
+
+/// Read the length measurement `(label, cm)` captured when `resp` was right-clicked.
+pub fn get_rclick_length_measurement(ctx: &egui::Context, id: egui::Id) -> Option<(String, f64)> {
+    ctx.data(|d| d.get_temp::<(String, f64)>(id.with("unit_rclick_len")))
+}
+
+/// Render a wrapped label (used in Profile Info tab & expanded Kinks) that shows Imperial <-> Metric
+/// hover tooltips AND a right-click context menu with "Visualise" when a length measurement is clicked.
+/// Returns `Some((label, cm))` if the user clicked "Visualise".
 pub fn add_label_with_measurement_hover(
     ui: &mut Ui,
     text: &str,
     rt: RichText,
     palette: &ThemePalette,
-) -> egui::Response {
+) -> Option<(String, f64)> {
     let wrap_w = ui.available_width().max(24.0);
     let galley = egui::WidgetText::from(rt).into_galley(
         ui,
@@ -453,11 +526,29 @@ pub fn add_label_with_measurement_hover(
         wrap_w,
         egui::TextStyle::Body,
     );
-    let (rect, resp) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
     ui.painter()
         .galley(rect.min, galley.clone(), palette.text_primary);
     show_measurement_hover_on_galley(ui, &resp, rect.min, &galley, text, palette);
-    resp
+    capture_rclick_length_measurement(ui, &resp, rect.min, &galley, text);
+
+    let mut visualize_req: Option<(String, f64)> = None;
+    let resp_id = resp.id;
+    let text_owned = text.to_string();
+    resp.context_menu(|ui| {
+        if let Some((lbl, cm)) = get_rclick_length_measurement(ui.ctx(), resp_id) {
+            if ui.button(format!("📏 Visualise \"{lbl}\"")).clicked() {
+                visualize_req = Some((lbl, cm));
+                ui.close_menu();
+            }
+            ui.separator();
+        }
+        if ui.button("📋 Copy").clicked() {
+            ui.ctx().copy_text(text_owned.clone());
+            ui.close_menu();
+        }
+    });
+    visualize_req
 }
 
 #[cfg(test)]

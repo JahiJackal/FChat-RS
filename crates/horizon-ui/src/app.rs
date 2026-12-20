@@ -1229,6 +1229,15 @@ impl HorizonApp {
                         }
                     }
                 }
+                ModalAction::VisualizeMeasurement { label, cm } => {
+                    if self.modals.active != ActiveModal::None
+                        && self.modals.active != ActiveModal::VisualizeMeasurement
+                    {
+                        self.modals.return_to_modal = Some(self.modals.active);
+                    }
+                    self.modals.visualize.open_for(label, cm);
+                    self.modals.active = ActiveModal::VisualizeMeasurement;
+                }
                 ModalAction::SaveGeneralSettings => {
                     self.settings_store.save_general(&self.general);
                     let new_log_root = self
@@ -5734,5 +5743,8 @@ fn push_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
         BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
+        BBCodeAction::VisualizeMeasurement { label, cm } => {
+            actions.push(ModalAction::VisualizeMeasurement { label, cm });
+        }
     }
 }

@@ -48,6 +48,7 @@ pub enum ActiveModal {
     SharedChannels,
     UserMemo,
     RecentConversations,
+    VisualizeMeasurement,
 }
 
 #[derive(Default)]
@@ -204,6 +205,9 @@ pub struct ModalStates {
     // Recent conversations modal
     pub recent_tab: usize, // 0=Private Messages, 1=Channels
     pub recent_filter: String,
+
+    // Measurement Visualiser modal
+    pub visualize: crate::visualize_modal::VisualizeState,
 }
 
 impl Default for ActiveModal {
@@ -265,6 +269,10 @@ pub enum ModalAction {
     OpenUrl(String),
     OpenMediaLightbox(String),
     TogglePinEIcon(String),
+    VisualizeMeasurement {
+        label: String,
+        cm: f64,
+    },
     PickBackupFile,
     InspectBackup(PathBuf),
     RunBackupImport {
@@ -525,6 +533,9 @@ pub fn render_modals(
             if let Some(sess) = session {
                 show_recent_conversations(ctx, modals, sess, general, palette, images);
             }
+        }
+        ActiveModal::VisualizeMeasurement => {
+            crate::visualize_modal::show_visualize_modal(ctx, modals, palette);
         }
     }
 
@@ -1390,6 +1401,9 @@ fn show_profile_viewer(
                             BBCodeAction::TogglePinEIcon(e) => {
                                 actions.push(ModalAction::TogglePinEIcon(e))
                             }
+                            BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                actions.push(ModalAction::VisualizeMeasurement { label, cm })
+                            }
                         }
                     }
 
@@ -1486,6 +1500,7 @@ fn show_profile_viewer(
                                                 modals.expand_all_kinks,
                                                 &mut modals.expanded_kinks,
                                                 palette,
+                                                actions,
                                             );
                                         }
 
@@ -1499,6 +1514,7 @@ fn show_profile_viewer(
                                                 false,
                                                 &mut modals.expanded_kinks,
                                                 palette,
+                                                actions,
                                             );
                                         }
 
@@ -1595,13 +1611,22 @@ fn show_profile_viewer(
                                                         .family(bold_font_family())
                                                         .color(palette.text_muted),
                                                 );
-                                                crate::unit_convert::add_label_with_measurement_hover(
-                                                    ui,
-                                                    &val,
-                                                    RichText::new(&val)
-                                                        .color(palette.text_primary),
-                                                    palette,
-                                                );
+                                                if let Some((lbl, cm)) =
+                                                    crate::unit_convert::add_label_with_measurement_hover(
+                                                        ui,
+                                                        &val,
+                                                        RichText::new(&val)
+                                                            .color(palette.text_primary),
+                                                        palette,
+                                                    )
+                                                {
+                                                    actions.push(
+                                                        ModalAction::VisualizeMeasurement {
+                                                            label: lbl,
+                                                            cm,
+                                                        },
+                                                    );
+                                                }
                                                 ui.add_space(5.0);
                                             }
                                         });
@@ -2693,6 +2718,12 @@ fn show_user_menu(
                                         BBCodeAction::TogglePinEIcon(e) => {
                                             actions.push(ModalAction::TogglePinEIcon(e))
                                         }
+                                        BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                            actions.push(ModalAction::VisualizeMeasurement {
+                                                label,
+                                                cm,
+                                            })
+                                        }
                                     }
                                 }
                             });
@@ -2832,6 +2863,7 @@ fn render_kink_card(
     expand_all: bool,
     toggled_set: &mut HashSet<String>,
     palette: &ThemePalette,
+    actions: &mut Vec<ModalAction>,
 ) {
     // When expand_all is false, toggled_set holds expanded keys.
     // When expand_all is true, toggled_set holds individually collapsed keys.
@@ -2881,12 +2913,14 @@ fn render_kink_card(
                 ui.add_space(3.0);
                 ui.separator();
                 ui.add_space(2.0);
-                crate::unit_convert::add_label_with_measurement_hover(
+                if let Some((lbl, cm)) = crate::unit_convert::add_label_with_measurement_hover(
                     ui,
                     desc,
                     RichText::new(desc).small().color(palette.text_muted),
                     palette,
-                );
+                ) {
+                    actions.push(ModalAction::VisualizeMeasurement { label: lbl, cm });
+                }
             }
         })
         .response
@@ -3295,6 +3329,12 @@ fn show_user_ads(
                                         }
                                         BBCodeAction::TogglePinEIcon(e) => {
                                             actions.push(ModalAction::TogglePinEIcon(e));
+                                        }
+                                        BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                            actions.push(ModalAction::VisualizeMeasurement {
+                                                label,
+                                                cm,
+                                            });
                                         }
                                     }
                                 }

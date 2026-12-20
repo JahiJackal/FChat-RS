@@ -19,6 +19,7 @@ pub enum BBCodeAction {
     OpenUrl(String),
     OpenMediaLightbox(String),
     TogglePinEIcon(String),
+    VisualizeMeasurement { label: String, cm: f64 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -451,8 +452,19 @@ fn attach_bbcode_text_context_menu(
     resp: &egui::Response,
     scope_id: &str,
     span_bbcode: String,
+    action: &mut Option<BBCodeAction>,
 ) {
+    let resp_id = resp.id;
     resp.context_menu(|ui| {
+        if let Some((lbl, cm)) =
+            crate::unit_convert::get_rclick_length_measurement(ui.ctx(), resp_id)
+        {
+            if ui.button(format!("📏 Visualise \"{lbl}\"")).clicked() {
+                *action = Some(BBCodeAction::VisualizeMeasurement { label: lbl, cm });
+                ui.close_menu();
+            }
+            ui.separator();
+        }
         if let Some(sel_bb) = active_selection_bbcode(ui.ctx(), scope_id) {
             if ui.button("📋 Copy Selection (BBCode)").clicked() {
                 ui.ctx().copy_text(sel_bb);
@@ -510,6 +522,13 @@ fn render_nodes(
                             part,
                             rctx.palette,
                         );
+                        crate::unit_convert::capture_rclick_length_measurement(
+                            ui,
+                            &lbl_resp,
+                            rect.min,
+                            &galley,
+                            part,
+                        );
                         atoms.push(SelectableAtom::Text {
                             rect,
                             galley_pos: rect.min,
@@ -520,7 +539,7 @@ fn render_nodes(
                         let span_bb = crate::bbcode_select::serialize_all_atoms(
                             &atoms[atoms.len() - 1..],
                         );
-                        attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb);
+                        attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb, action);
                     }
                     if parts.peek().is_some() {
                         atoms.push(SelectableAtom::Newline);
