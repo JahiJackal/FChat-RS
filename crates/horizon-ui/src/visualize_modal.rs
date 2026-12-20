@@ -107,6 +107,7 @@ pub const REF_OBJECTS: &[RefObjectSpec] = &[
 
 pub struct VisualizeState {
     pub label: String,
+    pub subject: Option<String>,
     pub target_cm: f64,
     pub target_shape: TargetShape,
     pub selected_refs: HashSet<RefObjectKind>,
@@ -116,6 +117,7 @@ impl Default for VisualizeState {
     fn default() -> Self {
         let mut s = Self {
             label: "5'10\"".to_string(),
+            subject: None,
             target_cm: 177.8,
             target_shape: TargetShape::Male,
             selected_refs: HashSet::new(),
@@ -126,10 +128,20 @@ impl Default for VisualizeState {
 }
 
 impl VisualizeState {
-    pub fn open_for(&mut self, label: String, cm: f64) {
+    pub fn open_for(
+        &mut self,
+        label: String,
+        cm: f64,
+        subject: Option<String>,
+        preferred_shape: Option<TargetShape>,
+    ) {
         self.label = label;
+        self.subject = subject.filter(|s| !s.trim().is_empty());
         self.target_cm = cm.max(0.5);
         self.apply_smart_defaults();
+        if let Some(sh) = preferred_shape {
+            self.target_shape = sh;
+        }
     }
 
     pub fn apply_smart_defaults(&mut self) {
@@ -541,6 +553,59 @@ fn paint_ref_object(
     }
 }
 
+/// Infer the most appropriate silhouette shape for a character's profile measurement
+/// based on the Info field name (e.g. Height, Penis Length, Bust) and character gender.
+pub fn infer_profile_shape(
+    field_label: Option<&str>,
+    gender: fchat_protocol::Gender,
+    cm: f64,
+) -> Option<TargetShape> {
+    let human_shape = match gender {
+        fchat_protocol::Gender::Female
+        | fchat_protocol::Gender::Shemale
+        | fchat_protocol::Gender::Herm => TargetShape::Female,
+        _ => TargetShape::Male,
+    };
+
+    if let Some(lbl) = field_label {
+        let low = lbl.to_ascii_lowercase();
+        if low.contains("penis")
+            || low.contains("cock")
+            || low.contains("dick")
+            || low.contains("shaft")
+            || low.contains("member")
+            || low.contains("phallus")
+            || low.contains("tail")
+            || low.contains("horn")
+            || low.contains("tongue")
+            || low.contains("girth")
+            || low.contains("clit")
+            || (low.contains("length") && !low.contains("height"))
+        {
+            return Some(TargetShape::Cylinder);
+        }
+        if low.contains("breast")
+            || low.contains("bust")
+            || low.contains("boob")
+            || low.contains("ball")
+            || low.contains("testicle")
+            || low.contains("butt")
+            || low.contains("hip")
+        {
+            return Some(TargetShape::Sphere);
+        }
+        if low.contains("height") || low.contains("stature") || low.contains("tall") {
+            return Some(human_shape);
+        }
+    }
+
+    if cm >= 42.0 {
+        Some(human_shape)
+    } else {
+        Some(TargetShape::Cylinder)
+    }
+}
+
 pub fn show_visualize_modal(
     ctx: &egui::Context,
     modals: &mut ModalStates,
@@ -548,12 +613,21 @@ pub fn show_visualize_modal(
 ) {
     let mut open = true;
     let vis = &mut modals.visualize;
-    let title = format!(
-        "Visualise: {}  ({} • {})",
-        vis.label,
-        format_short_metric(vis.target_cm),
-        format_short_imperial(vis.target_cm)
-    );
+    let title = if let Some(subj) = &vis.subject {
+        format!(
+            "Visualise: {subj} — {}  ({} • {})",
+            vis.label,
+            format_short_metric(vis.target_cm),
+            format_short_imperial(vis.target_cm)
+        )
+    } else {
+        format!(
+            "Visualise: {}  ({} • {})",
+            vis.label,
+            format_short_metric(vis.target_cm),
+            format_short_imperial(vis.target_cm)
+        )
+    };
 
     show_centered_modal(
         ctx,
@@ -805,8 +879,12 @@ pub fn show_visualize_modal(
                             );
 
                             // Bottom caption
+                            let caption_title = vis
+                                .subject
+                                .clone()
+                                .unwrap_or_else(|| vis.label.clone());
                             let name_g = painter.layout_no_wrap(
-                                vis.label.clone(),
+                                caption_title,
                                 egui::FontId::new(11.5, bold_font_family()),
                                 target_accent,
                             );
@@ -815,12 +893,22 @@ pub fn show_visualize_modal(
                                 name_g,
                                 target_accent,
                             );
-                            let dim_g = painter.layout_no_wrap(
+                            let dim_text = if vis.subject.is_some() {
+                                format!(
+                                    "{} • {} ({})",
+                                    vis.label,
+                                    format_short_metric(vis.target_cm),
+                                    format_short_imperial(vis.target_cm)
+                                )
+                            } else {
                                 format!(
                                     "{} ({})",
                                     format_short_metric(vis.target_cm),
                                     format_short_imperial(vis.target_cm)
-                                ),
+                                )
+                            };
+                            let dim_g = painter.layout_no_wrap(
+                                dim_text,
                                 egui::FontId::proportional(10.0),
                                 sub_ink,
                             );

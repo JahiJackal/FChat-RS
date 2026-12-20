@@ -705,6 +705,8 @@ fn render_search_results_view(
                                                         ModalAction::VisualizeMeasurement {
                                                             label,
                                                             cm,
+                                                            subject: Some(name.clone()),
+                                                            preferred_shape: None,
                                                         },
                                                     );
                                                 }

@@ -272,6 +272,8 @@ pub enum ModalAction {
     VisualizeMeasurement {
         label: String,
         cm: f64,
+        subject: Option<String>,
+        preferred_shape: Option<crate::visualize_modal::TargetShape>,
     },
     PickBackupFile,
     InspectBackup(PathBuf),
@@ -1402,7 +1404,22 @@ fn show_profile_viewer(
                                 actions.push(ModalAction::TogglePinEIcon(e))
                             }
                             BBCodeAction::VisualizeMeasurement { label, cm } => {
-                                actions.push(ModalAction::VisualizeMeasurement { label, cm })
+                                let prof_gender = session
+                                    .as_deref()
+                                    .and_then(|s| s.get_character(&prof.name))
+                                    .map(|c| c.effective_gender())
+                                    .unwrap_or(Gender::None);
+                                let preferred_shape = crate::visualize_modal::infer_profile_shape(
+                                    None,
+                                    prof_gender,
+                                    cm,
+                                );
+                                actions.push(ModalAction::VisualizeMeasurement {
+                                    label,
+                                    cm,
+                                    subject: Some(prof.name.clone()),
+                                    preferred_shape,
+                                })
                             }
                         }
                     }
@@ -1620,10 +1637,26 @@ fn show_profile_viewer(
                                                         palette,
                                                     )
                                                 {
+                                                    let prof_gender = session
+                                                        .as_deref()
+                                                        .and_then(|s| s.get_character(&prof.name))
+                                                        .map(|c| c.effective_gender())
+                                                        .unwrap_or(Gender::None);
+                                                    let preferred_shape =
+                                                        crate::visualize_modal::infer_profile_shape(
+                                                            Some(&label),
+                                                            prof_gender,
+                                                            cm,
+                                                        );
                                                     actions.push(
                                                         ModalAction::VisualizeMeasurement {
                                                             label: lbl,
                                                             cm,
+                                                            subject: Some(format!(
+                                                                "{}'s {label}",
+                                                                prof.name
+                                                            )),
+                                                            preferred_shape,
                                                         },
                                                     );
                                                 }
@@ -2722,6 +2755,8 @@ fn show_user_menu(
                                             actions.push(ModalAction::VisualizeMeasurement {
                                                 label,
                                                 cm,
+                                                subject: Some(target.clone()),
+                                                preferred_shape: None,
                                             })
                                         }
                                     }
@@ -2919,7 +2954,16 @@ fn render_kink_card(
                     RichText::new(desc).small().color(palette.text_muted),
                     palette,
                 ) {
-                    actions.push(ModalAction::VisualizeMeasurement { label: lbl, cm });
+                    actions.push(ModalAction::VisualizeMeasurement {
+                        label: lbl,
+                        cm,
+                        subject: Some(name.to_string()),
+                        preferred_shape: crate::visualize_modal::infer_profile_shape(
+                            Some(name),
+                            Gender::None,
+                            cm,
+                        ),
+                    });
                 }
             }
         })
@@ -3334,6 +3378,8 @@ fn show_user_ads(
                                             actions.push(ModalAction::VisualizeMeasurement {
                                                 label,
                                                 cm,
+                                                subject: Some(target.clone()),
+                                                preferred_shape: None,
                                             });
                                         }
                                     }

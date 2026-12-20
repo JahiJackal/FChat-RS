@@ -1229,13 +1229,20 @@ impl HorizonApp {
                         }
                     }
                 }
-                ModalAction::VisualizeMeasurement { label, cm } => {
+                ModalAction::VisualizeMeasurement {
+                    label,
+                    cm,
+                    subject,
+                    preferred_shape,
+                } => {
                     if self.modals.active != ActiveModal::None
                         && self.modals.active != ActiveModal::VisualizeMeasurement
                     {
                         self.modals.return_to_modal = Some(self.modals.active);
                     }
-                    self.modals.visualize.open_for(label, cm);
+                    self.modals
+                        .visualize
+                        .open_for(label, cm, subject, preferred_shape);
                     self.modals.active = ActiveModal::VisualizeMeasurement;
                 }
                 ModalAction::SaveGeneralSettings => {
@@ -5744,7 +5751,12 @@ fn push_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
         BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
         BBCodeAction::VisualizeMeasurement { label, cm } => {
-            actions.push(ModalAction::VisualizeMeasurement { label, cm });
+            actions.push(ModalAction::VisualizeMeasurement {
+                label,
+                cm,
+                subject: None,
+                preferred_shape: None,
+            });
         }
     }
 }
