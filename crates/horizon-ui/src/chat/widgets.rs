@@ -11,9 +11,8 @@ use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use fchat_protocol::TypingStatus;
 
 /// Height of the bottom dead space reserved below the newest chat message,
-/// giving subtle breathing room for the typing indicator while letting the top of
-/// the gradient gently feather up to the newest line of text.
-pub const CHAT_BOTTOM_DEAD_SPACE: f32 = 26.0;
+/// giving light breathing room while letting the gradient feather smoothly behind it.
+pub const CHAT_BOTTOM_DEAD_SPACE: f32 = 16.0;
 
 /// Render a clickable character name with unmistakable hover feedback:
 /// - Hand pointer cursor on hover
@@ -178,13 +177,16 @@ pub fn render_typing_gradient_bar(
 
     let top_left = mix_accent(base, accent, 0.12, 0);
     let top_right = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 0);
-    let bot_left = mix_accent(base, accent, 0.24, (195.0 * fade * pulse) as u8);
-    let bot_mid = mix_accent(panel, accent, 0.10, (175.0 * fade * pulse) as u8);
+    let mid_left = mix_accent(base, accent, 0.18, (48.0 * fade * pulse) as u8);
+    let mid_center = mix_accent(panel, accent, 0.08, (36.0 * fade * pulse) as u8);
+    let mid_right = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), (28.0 * fade) as u8);
+    let bot_left = mix_accent(base, accent, 0.24, (190.0 * fade * pulse) as u8);
+    let bot_mid = mix_accent(panel, accent, 0.10, (170.0 * fade * pulse) as u8);
     let bot_right = Color32::from_rgba_unmultiplied(
         base.r(),
         base.g(),
         base.b(),
-        (145.0 * fade) as u8,
+        (140.0 * fade) as u8,
     );
 
     let text_a = (215.0 * fade) as u8;
@@ -210,13 +212,20 @@ pub fn render_typing_gradient_bar(
             let (rect, _) = ui.allocate_exact_size(band_rect.size(), Sense::empty());
             let painter = ui.painter();
 
-            // 6-vertex 2-segment GPU gradient quad (transparent top -> gentle theme-tinted bottom)
+            // 9-vertex quadratic-eased GPU gradient mesh so there is no hard Mach-band line at the top
             let mid_x = rect.min.x + rect.width() * 0.42;
+            let mid_y = rect.min.y + rect.height() * 0.45;
             let mut mesh = Mesh::default();
             mesh.vertices = vec![
+                // Top row (alpha = 0)
                 Vertex { pos: Pos2::new(rect.min.x, rect.min.y), uv: WHITE_UV, color: top_left },
                 Vertex { pos: Pos2::new(mid_x, rect.min.y), uv: WHITE_UV, color: top_right },
                 Vertex { pos: Pos2::new(rect.max.x, rect.min.y), uv: WHITE_UV, color: top_right },
+                // Middle row (gentle ease-in)
+                Vertex { pos: Pos2::new(rect.min.x, mid_y), uv: WHITE_UV, color: mid_left },
+                Vertex { pos: Pos2::new(mid_x, mid_y), uv: WHITE_UV, color: mid_center },
+                Vertex { pos: Pos2::new(rect.max.x, mid_y), uv: WHITE_UV, color: mid_right },
+                // Bottom row
                 Vertex { pos: Pos2::new(rect.min.x, rect.max.y), uv: WHITE_UV, color: bot_left },
                 Vertex { pos: Pos2::new(mid_x, rect.max.y), uv: WHITE_UV, color: bot_mid },
                 Vertex { pos: Pos2::new(rect.max.x, rect.max.y), uv: WHITE_UV, color: bot_right },
@@ -224,27 +233,14 @@ pub fn render_typing_gradient_bar(
             mesh.indices = vec![
                 0, 1, 3, 1, 4, 3,
                 1, 2, 4, 2, 5, 4,
+                3, 4, 6, 4, 7, 6,
+                4, 5, 7, 5, 8, 7,
             ];
             painter.add(egui::Shape::mesh(mesh));
 
-            // Whisper-subtle bottom hairline accent
-            let line_col = Color32::from_rgba_unmultiplied(
-                accent.r(),
-                accent.g(),
-                accent.b(),
-                (70.0 * fade * pulse) as u8,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(rect.min.x, rect.max.y - 0.5),
-                    Pos2::new(mid_x, rect.max.y - 0.5),
-                ],
-                Stroke::new(1.0_f32, line_col),
-            );
-
             // Animated typing dots + subtle italic label tucked cleanly at the bottom
             let slide_y = (1.0 - fade) * 4.0;
-            let center_y = rect.max.y - 12.0 + slide_y;
+            let center_y = rect.max.y - 11.0 + slide_y;
             let dots_start_x = rect.min.x + 14.0;
             for i in 0..3 {
                 let bob = if animate_dots {
