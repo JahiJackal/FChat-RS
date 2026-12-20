@@ -4,6 +4,25 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.3] - 2026-12-20
+
+### Added
+- **Two-Way Imperial ↔ Metric Hover Conversions (`unit_convert.rs`)**:
+  - Hovering over measurements in chat, profiles, ads, status messages, guestbooks, logs, and Profile Info fields automatically displays live conversions (`1'6"`, `5 ft 10 in`, `1m50cm`, `180 cm`, `1.75 m`, `25 mm`, `150 lbs`, `70 kg`, etc.).
+- **Measurement Visualiser Modal (`visualize_modal.rs`, `svg_silhouettes.rs`)**:
+  - Right-click any length measurement to open **`📏 Visualise`**, rendering crisp anti-aliased black SVG silhouettes on a white comparison stage with dual Metric & Imperial scale markings and a dashed target height guide.
+  - Contextual character/field naming (e.g., `Alice's Height`, `Bob's Penis Length`) and automatic shape inference based on profile field and character gender.
+  - 24 smooth anti-aliased SVG silhouettes spanning target shapes (Human Male/Female, Cylinder, Box/Pillar, Sphere) and reference objects (soda cans & bottles, smartphone, cat, ruler, baseball bat, sedan, average male/female, doorway, school bus, elephant, giraffe, 2-story house, Statue of Liberty, Big Ben, Great Pyramid, Eiffel Tower, Empire State Building, Burj Khalifa).
+- **Custom Visualiser Presets in Settings (`visualize_presets.rs`, `settings_modal.rs`)**:
+  - Added a **Visualiser** tab in Settings to add custom presets with a name, height (`cm`, `m`, `in`, `ft`), and a **PNG or SVG** image (with live thumbnail preview, automatic transparent-border trimming for accurate height scaling, and Delete support).
+  - Custom presets appear in both the comparison checklist and the **Your Measurement Shape** selector.
+- **Share Visualiser to Clipboard**:
+  - Added a **Share (Copy Image)** button above the comparison stage that captures and crops the white comparison chart and copies it directly to the OS clipboard (Wayland `wl-copy`, X11 `xclip`, and cross-platform `arboard`).
+- **Clickable `[url=...]Visualiser: <size>[/url]` Tags**:
+  - Clicking any `[url=<image>]Visualiser: <size>[/url]` (or `Visualizer: <size>`) link in profiles or messages opens the Visualiser using that measurement and linked image (`.webp`, `.png`, `.jpg`, `.gif`, or `.svg`), and offers a one-click **`+ Save as Preset`** bar right above the stage.
+
+---
+
 ## [0.8.2] - 2026-12-19
 
 ### Added
