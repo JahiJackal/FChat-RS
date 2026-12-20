@@ -275,6 +275,7 @@ pub enum ModalAction {
         cm: f64,
         subject: Option<String>,
         preferred_shape: Option<crate::visualize_modal::TargetShape>,
+        image_url: Option<String>,
     },
     PickBackupFile,
     InspectBackup(PathBuf),
@@ -538,7 +539,7 @@ pub fn render_modals(
             }
         }
         ActiveModal::VisualizeMeasurement => {
-            crate::visualize_modal::show_visualize_modal(ctx, modals, general, palette);
+            crate::visualize_modal::show_visualize_modal(ctx, modals, general, palette, &mut actions);
         }
     }
 
@@ -1404,7 +1405,11 @@ fn show_profile_viewer(
                             BBCodeAction::TogglePinEIcon(e) => {
                                 actions.push(ModalAction::TogglePinEIcon(e))
                             }
-                            BBCodeAction::VisualizeMeasurement { label, cm } => {
+                            BBCodeAction::VisualizeMeasurement {
+                                label,
+                                cm,
+                                image_url,
+                            } => {
                                 let prof_gender = session
                                     .as_deref()
                                     .and_then(|s| s.get_character(&prof.name))
@@ -1420,6 +1425,7 @@ fn show_profile_viewer(
                                     cm,
                                     subject: Some(prof.name.clone()),
                                     preferred_shape,
+                                    image_url,
                                 })
                             }
                         }
@@ -1658,6 +1664,7 @@ fn show_profile_viewer(
                                                                 prof.name
                                                             )),
                                                             preferred_shape,
+                                                            image_url: None,
                                                         },
                                                     );
                                                 }
@@ -2752,12 +2759,17 @@ fn show_user_menu(
                                         BBCodeAction::TogglePinEIcon(e) => {
                                             actions.push(ModalAction::TogglePinEIcon(e))
                                         }
-                                        BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                        BBCodeAction::VisualizeMeasurement {
+                                            label,
+                                            cm,
+                                            image_url,
+                                        } => {
                                             actions.push(ModalAction::VisualizeMeasurement {
                                                 label,
                                                 cm,
                                                 subject: Some(target.clone()),
                                                 preferred_shape: None,
+                                                image_url,
                                             })
                                         }
                                     }
@@ -2964,6 +2976,7 @@ fn render_kink_card(
                             Gender::None,
                             cm,
                         ),
+                        image_url: None,
                     });
                 }
             }
@@ -3375,12 +3388,17 @@ fn show_user_ads(
                                         BBCodeAction::TogglePinEIcon(e) => {
                                             actions.push(ModalAction::TogglePinEIcon(e));
                                         }
-                                        BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                        BBCodeAction::VisualizeMeasurement {
+                                            label,
+                                            cm,
+                                            image_url,
+                                        } => {
                                             actions.push(ModalAction::VisualizeMeasurement {
                                                 label,
                                                 cm,
                                                 subject: Some(target.clone()),
                                                 preferred_shape: None,
+                                                image_url,
                                             });
                                         }
                                     }

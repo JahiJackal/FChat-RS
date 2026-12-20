@@ -895,12 +895,17 @@ fn forward_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
         BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
-        BBCodeAction::VisualizeMeasurement { label, cm } => {
+        BBCodeAction::VisualizeMeasurement {
+            label,
+            cm,
+            image_url,
+        } => {
             actions.push(ModalAction::VisualizeMeasurement {
                 label,
                 cm,
                 subject: None,
                 preferred_shape: None,
+                image_url,
             });
         }
     }

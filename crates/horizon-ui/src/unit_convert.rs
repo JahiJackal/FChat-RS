@@ -74,6 +74,8 @@ struct UnitRegexes {
     in_sym: Regex,
     /// Standalone inches with words: 8 inches, 1 inch, 8.5 in, 8in, 8 in.
     in_words: Regex,
+    /// Compound meters + cm: 1m50cm, 1m 50cm, 1m50, 2 meters 10 cm
+    m_cm: Regex,
     /// Centimeters: 180 cm, 180cm, 18.5 centimeters, 1 centimetre
     cm: Regex,
     /// Meters: 1.80 m, 1.8m, 2 meters, 1 metre
@@ -107,6 +109,10 @@ fn regexes() -> &'static UnitRegexes {
         .unwrap(),
         in_words: Regex::new(
             r#"(?i)(?:^|[^\w.])(\d+(?:\.\d+)?)\s*(inches|inch|in\.?)(?:\b|[^\w]|$)"#,
+        )
+        .unwrap(),
+        m_cm: Regex::new(
+            r#"(?i)(?:^|[^\w.])(\d+)\s*(?:meters|metres|meter|metre|m)\s*(\d+(?:\.\d+)?)\s*(?:centimeters|centimetres|centimeter|centimetre|cm\.?)?(?:\b|[^\w]|$)"#,
         )
         .unwrap(),
         cm: Regex::new(
@@ -274,6 +280,25 @@ pub fn find_measurements(text: &str) -> Vec<MeasurementMatch> {
                     format_inches_to_metric(inc),
                     Some(inc * 2.54),
                 ));
+            }
+        }
+    }
+
+    // 5b. Compound meters + cm (1m50cm, 1m 50cm, 1m50, 2 meters 10 cm)
+    for cap in rx.m_cm.captures_iter(text) {
+        let full = cap.get(0).unwrap();
+        let g_m = cap.get(1).unwrap();
+        let g_cm = cap.get(2).unwrap();
+        let (start, end) = trim_match_bounds(text, full.start(), full.end(), g_m.start());
+        if overlaps(&raw, start, end) {
+            continue;
+        }
+        if let (Ok(m), Ok(cm_rem)) = (g_m.as_str().parse::<f64>(), g_cm.as_str().parse::<f64>()) {
+            if m >= 0.0 && m <= 1000.0 && cm_rem >= 0.0 && cm_rem < 100.0 {
+                let total_cm = m * 100.0 + cm_rem;
+                if total_cm > 0.0 {
+                    raw.push((start, end, format_cm_to_imperial(total_cm), Some(total_cm)));
+                }
             }
         }
     }
@@ -602,4 +627,44 @@ mod tests {
     fn test_false_positive_guards() {
         assert!(find_measurements("1 in 10 people like soft left turns in 2026").is_empty());
     }
+
+    #[test]
+    fn test_visualiser_link_labels_and_compound_metric() {
+        let (lbl1, cm1, _) = parse_visualiser_link_label("Visualiser: 5'2\"").unwrap();
+        assert_eq!(lbl1, "5'2\"");
+        assert!((cm1 - 157.48).abs() < 0.05);
+
+        let (lbl2, cm2, _) = parse_visualiser_link_label("Visualiser: 1m50cm").unwrap();
+        assert_eq!(lbl2, "1m50cm");
+        assert!((cm2 - 150.0).abs() < 0.01);
+
+        let (lbl3, cm3, _) = parse_visualiser_link_label("  visualizer:  1m 75  ").unwrap();
+        assert_eq!(lbl3, "1m 75");
+        assert!((cm3 - 175.0).abs() < 0.01);
+
+        assert!(parse_visualiser_link_label("Regular link").is_none());
+        assert!(parse_visualiser_link_label("Visualiser: not a size").is_none());
+    }
+}
+
+/// Parse a BBCode URL label of the form `"Visualiser: <size>"` (or `"Visualizer: <size>"`,
+/// case-insensitive). Returns `(measurement_label, length_cm, converted_tooltip)` when valid.
+pub fn parse_visualiser_link_label(label: &str) -> Option<(String, f64, String)> {
+    let trimmed = label.trim();
+    let low = trimmed.to_ascii_lowercase();
+    let rest = if low.starts_with("visualiser:") {
+        trimmed["visualiser:".len()..].trim()
+    } else if low.starts_with("visualizer:") {
+        trimmed["visualizer:".len()..].trim()
+    } else {
+        return None;
+    };
+    if rest.is_empty() {
+        return None;
+    }
+    let m = find_measurements(rest)
+        .into_iter()
+        .find(|m| m.length_cm.is_some())?;
+    let cm = m.length_cm?;
+    Some((rest.to_string(), cm, m.converted))
 }

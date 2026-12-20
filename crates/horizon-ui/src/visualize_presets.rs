@@ -86,11 +86,29 @@ pub fn load_preset_color_image(path: &Path) -> Result<ColorImage, String> {
     }
 
     let raw = std::fs::read(path).map_err(|e| format!("Failed to read image: {e}"))?;
+    decode_preset_bytes(&raw, &ext)
+}
+
+/// Decode raw image bytes (PNG/WebP/JPEG/GIF/SVG) into an `egui::ColorImage`
+/// with transparent margins auto-trimmed for accurate height scaling.
+pub fn decode_preset_bytes(raw: &[u8], ext_hint: &str) -> Result<ColorImage, String> {
+    let looks_svg = ext_hint.eq_ignore_ascii_case("svg")
+        || std::str::from_utf8(&raw[..raw.len().min(512)])
+            .ok()
+            .is_some_and(|s| s.to_ascii_lowercase().contains("<svg"));
+
+    if looks_svg {
+        let svg_text = std::str::from_utf8(raw)
+            .map_err(|e| format!("Invalid UTF-8 in SVG: {e}"))?;
+        let ink = Color32::from_rgb(18, 20, 26);
+        return rasterize_svg_document(svg_text, 384, ink);
+    }
+
     let decoded =
-        image::load_from_memory(&raw).map_err(|e| format!("Invalid image file: {e}"))?;
+        image::load_from_memory(raw).map_err(|e| format!("Invalid image file: {e}"))?;
     let rgba = decoded.to_rgba8();
     let trimmed = trim_transparent_borders(&rgba);
-    // Downscale very large PNGs so GPU texture uploads stay fast and crisp
+    // Downscale very large images so GPU texture uploads stay fast and crisp
     let final_rgba = if trimmed.height() > 768 || trimmed.width() > 768 {
         DynamicImage::ImageRgba8(trimmed)
             .resize(768, 768, image::imageops::FilterType::Lanczos3)
@@ -103,6 +121,98 @@ pub fn load_preset_color_image(path: &Path) -> Result<ColorImage, String> {
         size,
         final_rgba.as_raw(),
     ))
+}
+
+pub struct DownloadedRemotePreset {
+    pub bytes: Vec<u8>,
+    pub ext: String,
+    pub image: ColorImage,
+}
+
+/// Fetch a remote image URL (PNG/WebP/JPG/GIF/SVG) on a background thread and decode it
+/// for immediate display in the Visualiser, retaining raw bytes for one-click "Save as Preset".
+pub fn spawn_remote_preset_fetch(
+    url: String,
+    ctx: egui::Context,
+) -> std::sync::mpsc::Receiver<Result<DownloadedRemotePreset, String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let res = (|| -> Result<DownloadedRemotePreset, String> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| format!("Runtime init failed: {e}"))?;
+            rt.block_on(async move {
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .user_agent("FChat-RS")
+                    .build()
+                    .map_err(|e| format!("HTTP client error: {e}"))?;
+                let resp = client
+                    .get(&url)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Download failed: {e}"))?;
+                if !resp.status().is_success() {
+                    return Err(format!("Server returned HTTP {}", resp.status()));
+                }
+                let content_type = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let bytes = resp
+                    .bytes()
+                    .await
+                    .map_err(|e| format!("Failed reading image body: {e}"))?;
+                if bytes.len() > 20 * 1024 * 1024 {
+                    return Err("Image is too large (> 20 MB).".into());
+                }
+                let url_path = url.split('?').next().unwrap_or(&url);
+                let url_ext = Path::new(url_path)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let ext = if content_type.contains("svg") || url_ext == "svg" {
+                    "svg".to_string()
+                } else if content_type.contains("webp") || url_ext == "webp" {
+                    "webp".to_string()
+                } else if content_type.contains("jpeg") || content_type.contains("jpg") || url_ext == "jpg" || url_ext == "jpeg" {
+                    "jpg".to_string()
+                } else {
+                    "png".to_string()
+                };
+                let image = decode_preset_bytes(&bytes, &ext)?;
+                Ok(DownloadedRemotePreset {
+                    bytes: bytes.to_vec(),
+                    ext,
+                    image,
+                })
+            })
+        })();
+        let _ = tx.send(res);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+/// Persist already-downloaded remote preset bytes into `<data_dir>/visualiser_presets/<id>.<ext>`.
+pub fn save_downloaded_preset_bytes(bytes: &[u8], ext: &str) -> Result<(String, PathBuf), String> {
+    let clean_ext = match ext.to_ascii_lowercase().as_str() {
+        "svg" => "svg",
+        "webp" => "webp",
+        "jpg" | "jpeg" => "jpg",
+        _ => "png",
+    };
+    let dir = presets_storage_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create presets directory: {e}"))?;
+    let id = Uuid::new_v4().to_string();
+    let dest = dir.join(format!("{id}.{clean_ext}"));
+    std::fs::write(&dest, bytes).map_err(|e| format!("Failed to save preset file: {e}"))?;
+    Ok((id, dest))
 }
 
 /// Trim fully-transparent (alpha <= 8) margins from an RGBA image so silhouettes sit cleanly

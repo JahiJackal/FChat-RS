@@ -19,7 +19,11 @@ pub enum BBCodeAction {
     OpenUrl(String),
     OpenMediaLightbox(String),
     TogglePinEIcon(String),
-    VisualizeMeasurement { label: String, cm: f64 },
+    VisualizeMeasurement {
+        label: String,
+        cm: f64,
+        image_url: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -460,7 +464,11 @@ fn attach_bbcode_text_context_menu(
             crate::unit_convert::get_rclick_length_measurement(ui.ctx(), resp_id)
         {
             if ui.button(format!("📏 Visualise \"{lbl}\"")).clicked() {
-                *action = Some(BBCodeAction::VisualizeMeasurement { label: lbl, cm });
+                *action = Some(BBCodeAction::VisualizeMeasurement {
+                    label: lbl,
+                    cm,
+                    image_url: None,
+                });
                 ui.close_menu();
             }
             ui.separator();
@@ -807,11 +815,17 @@ fn render_nodes(
                 label,
                 domain,
             } => {
+                let vis_link = crate::unit_convert::parse_visualiser_link_label(label);
                 let text = format!("{label} [{domain}]");
+                let link_color = if vis_link.is_some() {
+                    Color32::from_rgb(0x4e, 0xc9, 0x9b)
+                } else {
+                    Color32::from_rgb(0x5c, 0xa8, 0xff)
+                };
                 let resp = ui.link(
                     RichText::new(text)
                         .size(rctx.base_font_size * style.scale)
-                        .color(Color32::from_rgb(0x5c, 0xa8, 0xff)),
+                        .color(link_color),
                 );
                 atoms.push(SelectableAtom::Atomic {
                     rect: resp.rect,
@@ -822,10 +836,35 @@ fn render_nodes(
                     },
                 });
                 if resp.clicked() {
-                    *action = Some(BBCodeAction::OpenUrl(href.clone()));
+                    if let Some((meas_label, cm, _)) = &vis_link {
+                        *action = Some(BBCodeAction::VisualizeMeasurement {
+                            label: meas_label.clone(),
+                            cm: *cm,
+                            image_url: Some(href.clone()),
+                        });
+                    } else {
+                        *action = Some(BBCodeAction::OpenUrl(href.clone()));
+                    }
                 }
                 crate::media_ui::attach_link_context_menu(&resp, href, action);
-                if rctx.hover_preview_links {
+                if let Some((meas_label, _, converted)) = vis_link {
+                    let palette = rctx.palette;
+                    let show_img = rctx.hover_preview_links;
+                    resp.on_hover_ui(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Click to open in Visualiser: {meas_label} ({converted})"
+                            ))
+                            .strong()
+                            .color(palette.accent_hover),
+                        );
+                        if show_img {
+                            render_hover_media_preview(ui, href, palette, rctx.images);
+                        } else {
+                            ui.label(RichText::new(href).small().color(palette.text_muted));
+                        }
+                    });
+                } else if rctx.hover_preview_links {
                     let palette = rctx.palette;
                     resp.on_hover_ui(|ui| {
                         render_hover_media_preview(ui, href, palette, rctx.images);

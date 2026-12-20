@@ -4,15 +4,17 @@
 //! common everyday objects, people, animals, and famous landmarks.
 
 use crate::fonts::bold_font_family;
-use crate::modals::{show_centered_modal, ActiveModal, ModalStates};
+use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
 use crate::svg_silhouettes::{self, get_or_rasterize_silhouette, SvgSilhouetteDef};
 use crate::theme::ThemePalette;
 use crate::visualize_presets::{
     copy_color_image_to_clipboard, crop_color_image, get_or_load_custom_preset_texture,
+    save_downloaded_preset_bytes, spawn_remote_preset_fetch, DownloadedRemotePreset,
 };
-use egui::{Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Vec2};
+use egui::{Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
 use fchat_storage::{CustomVisualiserPreset, GeneralSettings};
 use std::collections::HashSet;
+use std::sync::mpsc::Receiver;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetShape {
@@ -110,6 +112,18 @@ pub const REF_OBJECTS: &[RefObjectSpec] = &[
     RefObjectSpec { kind: RefObjectKind::BurjKhalifa, name: "Burj Khalifa", height_cm: 82_800.0, category: RefCategory::Buildings },
 ];
 
+pub enum RemoteImageState {
+    None,
+    Loading,
+    Ready {
+        bytes: Vec<u8>,
+        ext: String,
+        texture: TextureHandle,
+        aspect: f32,
+    },
+    Error(String),
+}
+
 pub struct VisualizeState {
     pub label: String,
     pub subject: Option<String>,
@@ -117,6 +131,13 @@ pub struct VisualizeState {
     pub target_shape: TargetShape,
     /// When set, renders the target measurement using the matching custom preset's PNG/SVG.
     pub custom_target_preset_id: Option<String>,
+    /// When opened from a `[url=...]Visualiser: <size>[/url]` link, holds the remote image URL.
+    pub remote_image_url: Option<String>,
+    pub use_remote_image: bool,
+    pub remote_image_rx: Option<Receiver<Result<DownloadedRemotePreset, String>>>,
+    pub remote_image_state: RemoteImageState,
+    pub save_preset_name: String,
+    pub save_preset_status: Option<(String, bool)>,
     pub selected_refs: HashSet<RefObjectKind>,
     pub selected_custom_refs: HashSet<String>,
     pub pending_share_capture: bool,
@@ -133,6 +154,12 @@ impl Default for VisualizeState {
             target_cm: 177.8,
             target_shape: TargetShape::Male,
             custom_target_preset_id: None,
+            remote_image_url: None,
+            use_remote_image: false,
+            remote_image_rx: None,
+            remote_image_state: RemoteImageState::None,
+            save_preset_name: String::new(),
+            save_preset_status: None,
             selected_refs: HashSet::new(),
             selected_custom_refs: HashSet::new(),
             pending_share_capture: false,
@@ -151,11 +178,21 @@ impl VisualizeState {
         cm: f64,
         subject: Option<String>,
         preferred_shape: Option<TargetShape>,
+        image_url: Option<String>,
     ) {
         self.label = label;
         self.subject = subject.filter(|s| !s.trim().is_empty());
         self.target_cm = cm.max(0.5);
         self.custom_target_preset_id = None;
+        self.remote_image_url = image_url.filter(|u| !u.trim().is_empty());
+        self.use_remote_image = self.remote_image_url.is_some();
+        self.remote_image_rx = None;
+        self.remote_image_state = RemoteImageState::None;
+        self.save_preset_name = self
+            .subject
+            .clone()
+            .unwrap_or_else(|| format!("Visualiser ({})", self.label));
+        self.save_preset_status = None;
         self.pending_share_capture = false;
         self.share_status = None;
         self.apply_smart_defaults();
@@ -370,13 +407,55 @@ pub fn infer_profile_shape(
 pub fn show_visualize_modal(
     ctx: &egui::Context,
     modals: &mut ModalStates,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
+    actions: &mut Vec<ModalAction>,
 ) {
     let now_secs = ctx.input(|i| i.time);
     let mut open = true;
     let mut open_preset_settings = false;
     let vis = &mut modals.visualize;
+
+    // Kick off or poll remote image fetch when opened from a Visualiser URL tag
+    if let Some(url) = vis.remote_image_url.clone() {
+        if matches!(vis.remote_image_state, RemoteImageState::None) && vis.remote_image_rx.is_none()
+        {
+            vis.remote_image_state = RemoteImageState::Loading;
+            vis.remote_image_rx = Some(spawn_remote_preset_fetch(url, ctx.clone()));
+        }
+        if let Some(rx) = &vis.remote_image_rx {
+            match rx.try_recv() {
+                Ok(Ok(dl)) => {
+                    let aspect =
+                        (dl.image.size[0].max(1) as f32) / (dl.image.size[1].max(1) as f32);
+                    let tex = ctx.load_texture(
+                        format!("vis_remote_{}", vis.remote_image_url.as_deref().unwrap_or("")),
+                        dl.image,
+                        TextureOptions::LINEAR,
+                    );
+                    vis.remote_image_state = RemoteImageState::Ready {
+                        bytes: dl.bytes,
+                        ext: dl.ext,
+                        texture: tex,
+                        aspect,
+                    };
+                    vis.remote_image_rx = None;
+                }
+                Ok(Err(e)) => {
+                    vis.remote_image_state = RemoteImageState::Error(e);
+                    vis.remote_image_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    vis.remote_image_state =
+                        RemoteImageState::Error("Image download cancelled.".into());
+                    vis.remote_image_rx = None;
+                }
+            }
+        }
+    }
 
     // Handle completed screenshot event for the Share button
     if vis.pending_share_capture {
@@ -480,40 +559,64 @@ pub fn show_visualize_modal(
                                                 .color(palette.text_primary),
                                         );
                                         ui.add_space(4.0);
-                                        let selected_shape_label = vis
-                                            .custom_target_preset_id
-                                            .as_ref()
-                                            .and_then(|cid| {
-                                                general
-                                                    .custom_visualiser_presets
-                                                    .iter()
-                                                    .find(|p| &p.id == cid)
-                                                    .map(|p| format!("Custom: {}", p.name))
-                                            })
-                                            .unwrap_or_else(|| vis.target_shape.label().to_string());
+                                        let selected_shape_label = if vis.use_remote_image
+                                            && vis.remote_image_url.is_some()
+                                        {
+                                            "Linked Image".to_string()
+                                        } else {
+                                            vis.custom_target_preset_id
+                                                .as_ref()
+                                                .and_then(|cid| {
+                                                    general
+                                                        .custom_visualiser_presets
+                                                        .iter()
+                                                        .find(|p| &p.id == cid)
+                                                        .map(|p| format!("Custom: {}", p.name))
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    vis.target_shape.label().to_string()
+                                                })
+                                        };
                                         egui::ComboBox::from_id_salt("vis_target_shape_cb")
                                             .selected_text(selected_shape_label)
                                             .width(ui.available_width())
                                             .show_ui(ui, |ui| {
+                                                if vis.remote_image_url.is_some() {
+                                                    if ui
+                                                        .selectable_label(
+                                                            vis.use_remote_image,
+                                                            "Linked Image",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        vis.use_remote_image = true;
+                                                        vis.custom_target_preset_id = None;
+                                                    }
+                                                    ui.separator();
+                                                }
                                                 for &sh in TargetShape::ALL {
-                                                    let is_sel = vis.custom_target_preset_id.is_none()
+                                                    let is_sel = !vis.use_remote_image
+                                                        && vis.custom_target_preset_id.is_none()
                                                         && vis.target_shape == sh;
                                                     if ui.selectable_label(is_sel, sh.label()).clicked() {
                                                         vis.target_shape = sh;
                                                         vis.custom_target_preset_id = None;
+                                                        vis.use_remote_image = false;
                                                     }
                                                 }
                                                 if !general.custom_visualiser_presets.is_empty() {
                                                     ui.separator();
                                                     for preset in &general.custom_visualiser_presets {
-                                                        let is_sel = vis
-                                                            .custom_target_preset_id
-                                                            .as_deref()
-                                                            == Some(preset.id.as_str());
+                                                        let is_sel = !vis.use_remote_image
+                                                            && vis
+                                                                .custom_target_preset_id
+                                                                .as_deref()
+                                                                == Some(preset.id.as_str());
                                                         let lbl = format!("Custom: {}", preset.name);
                                                         if ui.selectable_label(is_sel, lbl).clicked() {
                                                             vis.custom_target_preset_id =
                                                                 Some(preset.id.clone());
+                                                            vis.use_remote_image = false;
                                                         }
                                                     }
                                                 }
@@ -618,41 +721,136 @@ pub fn show_visualize_modal(
                         let toolbar_h = 30.0_f32;
                         ui.allocate_ui_with_layout(
                             Vec2::new(stage_w, toolbar_h),
-                            egui::Layout::right_to_left(egui::Align::Center),
+                            egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                let share_btn = egui::Button::new(
-                                    RichText::new(if vis.pending_share_capture {
-                                        "Capturing..."
-                                    } else {
-                                        "Share (Copy Image)"
-                                    })
-                                    .small()
-                                    .strong()
-                                    .color(Color32::WHITE),
-                                )
-                                .fill(palette.accent)
-                                .min_size(Vec2::new(124.0, 24.0));
-                                if ui
-                                    .add_enabled(!vis.pending_share_capture, share_btn)
-                                    .on_hover_text(
-                                        "Capture the comparison chart and copy it to your clipboard",
-                                    )
-                                    .clicked()
-                                {
-                                    vis.pending_share_capture = true;
-                                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(
-                                        egui::UserData::default(),
-                                    ));
+                                // Left side: offer to save linked image as a reusable preset
+                                if vis.remote_image_url.is_some() {
+                                    match &vis.remote_image_state {
+                                        RemoteImageState::Loading => {
+                                            ui.spinner();
+                                            ui.label(
+                                                RichText::new("Loading linked image...")
+                                                    .small()
+                                                    .color(palette.text_muted),
+                                            );
+                                        }
+                                        RemoteImageState::Error(err) => {
+                                            ui.label(
+                                                RichText::new(format!("Image error: {err}"))
+                                                    .small()
+                                                    .color(Color32::from_rgb(235, 95, 95)),
+                                            );
+                                        }
+                                        RemoteImageState::Ready { bytes, ext, .. } => {
+                                            if let Some((ref msg, is_err)) = vis.save_preset_status
+                                            {
+                                                let col = if is_err {
+                                                    Color32::from_rgb(235, 95, 95)
+                                                } else {
+                                                    Color32::from_rgb(90, 210, 130)
+                                                };
+                                                ui.label(RichText::new(msg).small().color(col));
+                                            } else {
+                                                ui.add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut vis.save_preset_name,
+                                                    )
+                                                    .desired_width(145.0)
+                                                    .hint_text("Preset name..."),
+                                                );
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("+ Save as Preset")
+                                                                .small()
+                                                                .strong()
+                                                                .color(Color32::WHITE),
+                                                        )
+                                                        .fill(Color32::from_rgb(46, 152, 92)),
+                                                    )
+                                                    .on_hover_text(
+                                                        "Save this image and height as a custom Visualiser preset",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    let name = vis.save_preset_name.trim().to_string();
+                                                    let final_name = if name.is_empty() {
+                                                        format!("Preset ({})", vis.label)
+                                                    } else {
+                                                        name
+                                                    };
+                                                    match save_downloaded_preset_bytes(bytes, ext) {
+                                                        Ok((id, dest)) => {
+                                                            general
+                                                                .custom_visualiser_presets
+                                                                .push(CustomVisualiserPreset {
+                                                                    id,
+                                                                    name: final_name.clone(),
+                                                                    height_cm: vis.target_cm,
+                                                                    image_path: dest,
+                                                                });
+                                                            actions.push(
+                                                                ModalAction::SaveGeneralSettings,
+                                                            );
+                                                            vis.save_preset_status = Some((
+                                                                format!(
+                                                                    "Saved \"{final_name}\" as preset!"
+                                                                ),
+                                                                false,
+                                                            ));
+                                                        }
+                                                        Err(e) => {
+                                                            vis.save_preset_status = Some((e, true));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        RemoteImageState::None => {}
+                                    }
                                 }
 
-                                if let Some((ref msg, is_err, _)) = vis.share_status {
-                                    let col = if is_err {
-                                        Color32::from_rgb(235, 95, 95)
-                                    } else {
-                                        Color32::from_rgb(90, 210, 130)
-                                    };
-                                    ui.label(RichText::new(msg).small().color(col));
-                                }
+                                // Right side: Share button + copy toast
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let share_btn = egui::Button::new(
+                                            RichText::new(if vis.pending_share_capture {
+                                                "Capturing..."
+                                            } else {
+                                                "Share (Copy Image)"
+                                            })
+                                            .small()
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                        )
+                                        .fill(palette.accent)
+                                        .min_size(Vec2::new(124.0, 24.0));
+                                        if ui
+                                            .add_enabled(!vis.pending_share_capture, share_btn)
+                                            .on_hover_text(
+                                                "Capture the comparison chart and copy it to your clipboard",
+                                            )
+                                            .clicked()
+                                        {
+                                            vis.pending_share_capture = true;
+                                            ui.ctx().send_viewport_cmd(
+                                                egui::ViewportCommand::Screenshot(
+                                                    egui::UserData::default(),
+                                                ),
+                                            );
+                                        }
+
+                                        if let Some((ref msg, is_err, _)) = vis.share_status {
+                                            let col = if is_err {
+                                                Color32::from_rgb(235, 95, 95)
+                                            } else {
+                                                Color32::from_rgb(90, 210, 130)
+                                            };
+                                            ui.label(RichText::new(msg).small().color(col));
+                                        }
+                                    },
+                                );
                             },
                         );
 
@@ -782,18 +980,31 @@ pub fn show_visualize_modal(
                         // 1. Paint Target Measurement Silhouette (slot 0)
                         {
                             let cx = plot_left + slot_w * 0.5;
-                            let custom_tex = vis
-                                .custom_target_preset_id
-                                .as_ref()
-                                .and_then(|cid| {
-                                    general
-                                        .custom_visualiser_presets
-                                        .iter()
-                                        .find(|p| &p.id == cid)
-                                })
-                                .and_then(|p| {
-                                    get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
-                                });
+                            let remote_tex = if vis.use_remote_image {
+                                match &vis.remote_image_state {
+                                    RemoteImageState::Ready {
+                                        texture, aspect, ..
+                                    } => Some((texture.clone(), *aspect)),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            let custom_tex = if remote_tex.is_some() {
+                                remote_tex
+                            } else {
+                                vis.custom_target_preset_id
+                                    .as_ref()
+                                    .and_then(|cid| {
+                                        general
+                                            .custom_visualiser_presets
+                                            .iter()
+                                            .find(|p| &p.id == cid)
+                                    })
+                                    .and_then(|p| {
+                                        get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                    })
+                            };
                             if let Some((tex, aspect)) = custom_tex {
                                 paint_textured_silhouette(
                                     &painter,

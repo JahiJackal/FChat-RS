@@ -700,13 +700,18 @@ fn render_search_results_view(
                                                 BBCodeAction::TogglePinEIcon(e) => {
                                                     actions.push(ModalAction::TogglePinEIcon(e));
                                                 }
-                                                BBCodeAction::VisualizeMeasurement { label, cm } => {
+                                                BBCodeAction::VisualizeMeasurement {
+                                                    label,
+                                                    cm,
+                                                    image_url,
+                                                } => {
                                                     actions.push(
                                                         ModalAction::VisualizeMeasurement {
                                                             label,
                                                             cm,
                                                             subject: Some(name.clone()),
                                                             preferred_shape: None,
+                                                            image_url,
                                                         },
                                                     );
                                                 }
