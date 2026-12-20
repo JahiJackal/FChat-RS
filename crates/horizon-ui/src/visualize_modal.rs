@@ -386,6 +386,48 @@ pub fn show_visualize_modal(
         }
     }
 
+    // Kick off or poll remote image fetches for any custom inputs with an image URL
+    for (idx, inp) in vis.custom_inputs.iter_mut().enumerate() {
+        if let Some(url) = inp.image_url.clone() {
+            if matches!(inp.remote_state, RemoteImageState::None) && inp.remote_rx.is_none() {
+                inp.remote_state = RemoteImageState::Loading;
+                inp.remote_rx = Some(spawn_remote_preset_fetch(url, ctx.clone()));
+            }
+            if let Some(rx) = &inp.remote_rx {
+                match rx.try_recv() {
+                    Ok(Ok(dl)) => {
+                        let aspect =
+                            (dl.image.size[0].max(1) as f32) / (dl.image.size[1].max(1) as f32);
+                        let tex = ctx.load_texture(
+                            format!("vis_input_remote_{idx}_{}", inp.image_url.as_deref().unwrap_or("")),
+                            dl.image,
+                            TextureOptions::LINEAR,
+                        );
+                        inp.remote_state = RemoteImageState::Ready {
+                            bytes: dl.bytes,
+                            ext: dl.ext,
+                            texture: tex,
+                            aspect,
+                        };
+                        inp.remote_rx = None;
+                    }
+                    Ok(Err(e)) => {
+                        inp.remote_state = RemoteImageState::Error(e);
+                        inp.remote_rx = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        inp.remote_state =
+                            RemoteImageState::Error("Image download cancelled.".into());
+                        inp.remote_rx = None;
+                    }
+                }
+            }
+        }
+    }
+
     // Handle completed screenshot event for the Share button
     if vis.pending_share_capture {
         let shot = ctx.input(|i| {
@@ -700,22 +742,27 @@ pub fn show_visualize_modal(
 
                         // 1b. User-created ad-hoc inputs from the "Add Input" sidebar category
                         for inp in &vis.custom_inputs {
-                            let (texture, aspect) = inp
-                                .custom_preset_id
-                                .as_ref()
-                                .and_then(|cid| {
-                                    general
-                                        .custom_visualiser_presets
-                                        .iter()
-                                        .find(|p| &p.id == cid)
-                                })
-                                .and_then(|p| {
-                                    get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
-                                })
-                                .unwrap_or_else(|| {
-                                    let def = target_shape_svg(inp.shape);
-                                    (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
-                                });
+                            let (texture, aspect) = match &inp.remote_state {
+                                RemoteImageState::Ready {
+                                    texture, aspect, ..
+                                } => (texture.clone(), *aspect),
+                                _ => inp
+                                    .custom_preset_id
+                                    .as_ref()
+                                    .and_then(|cid| {
+                                        general
+                                            .custom_visualiser_presets
+                                            .iter()
+                                            .find(|p| &p.id == cid)
+                                    })
+                                    .and_then(|p| {
+                                        get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                    })
+                                    .unwrap_or_else(|| {
+                                        let def = target_shape_svg(inp.shape);
+                                        (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
+                                    }),
+                            };
                             stage_items.push(StageItem {
                                 title: inp.label.clone(),
                                 subtitle: format!(

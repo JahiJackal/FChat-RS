@@ -7,17 +7,24 @@
 use crate::fonts::bold_font_family;
 use crate::theme::ThemePalette;
 use crate::visualiser::stage::format_short_metric;
-use crate::visualize_modal::{RefCategory, TargetShape, VisualizeState, REF_OBJECTS};
-use crate::visualize_presets::{format_preset_bbcode, PresetHeightUnit};
+use crate::visualize_modal::{
+    RefCategory, RemoteImageState, TargetShape, VisualizeState, REF_OBJECTS,
+};
+use crate::visualize_presets::{
+    format_preset_bbcode, DownloadedRemotePreset, PresetHeightUnit,
+};
 use egui::{Color32, RichText, ScrollArea, Stroke, Ui, Vec2};
 use fchat_storage::GeneralSettings;
+use std::sync::mpsc::Receiver;
 
-#[derive(Debug, Clone)]
 pub struct CustomStageInput {
     pub label: String,
     pub height_cm: f64,
     pub shape: TargetShape,
     pub custom_preset_id: Option<String>,
+    pub image_url: Option<String>,
+    pub remote_rx: Option<Receiver<Result<DownloadedRemotePreset, String>>>,
+    pub remote_state: RemoteImageState,
 }
 
 pub struct NewInputDraft {
@@ -26,6 +33,7 @@ pub struct NewInputDraft {
     pub unit: PresetHeightUnit,
     pub shape: TargetShape,
     pub custom_preset_id: Option<String>,
+    pub image_url_str: String,
     pub error: Option<String>,
 }
 
@@ -37,6 +45,7 @@ impl Default for NewInputDraft {
             unit: PresetHeightUnit::Cm,
             shape: TargetShape::Male,
             custom_preset_id: None,
+            image_url_str: String::new(),
             error: None,
         }
     }
@@ -379,6 +388,13 @@ fn render_add_input_section(
             }
         });
 
+    ui.add_space(3.0);
+    ui.add(
+        egui::TextEdit::singleline(&mut draft.image_url_str)
+            .desired_width(ui.available_width())
+            .hint_text("Image URL (optional, https://...)"),
+    );
+
     ui.add_space(4.0);
     if ui
         .add(
@@ -395,13 +411,23 @@ fn render_add_input_section(
                 } else {
                     draft.label.trim().to_string()
                 };
+                let url_trimmed = draft.image_url_str.trim();
+                let image_url = if url_trimmed.is_empty() {
+                    None
+                } else {
+                    Some(url_trimmed.to_string())
+                };
                 vis.custom_inputs.push(CustomStageInput {
                     label: lbl,
                     height_cm: cm,
                     shape: draft.shape,
                     custom_preset_id: draft.custom_preset_id.clone(),
+                    image_url,
+                    remote_rx: None,
+                    remote_state: RemoteImageState::None,
                 });
                 draft.label.clear();
+                draft.image_url_str.clear();
                 draft.error = None;
             }
             _ => {
@@ -423,15 +449,25 @@ fn render_add_input_section(
         let mut remove_idx: Option<usize> = None;
         for (idx, inp) in vis.custom_inputs.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(
+                if matches!(inp.remote_state, RemoteImageState::Loading) {
+                    ui.spinner();
+                }
+                let lbl_resp = ui.label(
                     RichText::new(format!(
                         "{} ({})",
                         inp.label,
                         format_short_metric(inp.height_cm)
                     ))
                     .small()
-                    .color(palette.text_primary),
+                    .color(if matches!(inp.remote_state, RemoteImageState::Error(_)) {
+                        Color32::from_rgb(235, 95, 95)
+                    } else {
+                        palette.text_primary
+                    }),
                 );
+                if let RemoteImageState::Error(ref err) = inp.remote_state {
+                    lbl_resp.on_hover_text(format!("Image error: {err}"));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("×").on_hover_text("Remove input").clicked() {
                         remove_idx = Some(idx);
