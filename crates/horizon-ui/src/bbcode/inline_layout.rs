@@ -258,4 +258,33 @@ mod tests {
         };
         assert_eq!(serialize_all_atoms(&[atom]), "[b]Hello[/b] world");
     }
+
+    #[test]
+    fn test_italic_text_italic_wraps_continuously_without_breaking_middle_quote() {
+        let input = r#"[i]should get up and leave, but the ridiculous size of that thing annoyed him so much, all while he can't help but think...[/i] "Maybe I can give it a chance" [i]Just the thought going into his head already annoyed him, made it hard to think, that thick[/i]"#;
+        let nodes = fchat_bbcode::BBCodeParser::chat().parse(input);
+        let mut items = Vec::new();
+        flatten_inline_items(&nodes, TextStyleState::default(), &mut items);
+        assert_eq!(items.len(), 3, "should be 3 contiguous TextSpans");
+
+        let ctx = egui::Context::default();
+        let palette = ThemePalette::for_theme(fchat_storage::ThemeKind::DefaultNavy);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut job = LayoutJob::default();
+                job.wrap.max_width = 500.0;
+                for item in &items {
+                    if let InlineItem::TextSpan { text, style } = item {
+                        job.append(text, 0.0, text_format_for_style(*style, &palette, 14.0));
+                    }
+                }
+                let galley = ui.fonts(|f| f.layout_job(job));
+                let row_texts: Vec<String> = galley.rows.iter().map(|r| r.text().to_string()).collect();
+                assert!(
+                    !row_texts.iter().any(|r| r.trim() == r#""Maybe I can give it a chance""#),
+                    "Middle quote should NOT be isolated on its own line! Rows: {row_texts:?}"
+                );
+            });
+        });
+    }
 }
