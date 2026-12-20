@@ -11,8 +11,9 @@ use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use fchat_protocol::TypingStatus;
 
 /// Height of the bottom dead space reserved below the newest chat message,
-/// used to display the gradient typing indicator cleanly without overlapping messages.
-pub const CHAT_BOTTOM_DEAD_SPACE: f32 = 44.0;
+/// giving subtle breathing room for the typing indicator while letting the top of
+/// the gradient gently feather up to the newest line of text.
+pub const CHAT_BOTTOM_DEAD_SPACE: f32 = 26.0;
 
 /// Render a clickable character name with unmistakable hover feedback:
 /// - Hand pointer cursor on hover
@@ -148,7 +149,9 @@ pub fn render_typing_gradient_bar(
         .data(|d| d.get_temp::<(String, bool)>(last_label_id))
         .unwrap_or_else(|| (format!("{conv_name} is typing"), true));
 
-    let band_h = CHAT_BOTTOM_DEAD_SPACE;
+    // Slightly taller than CHAT_BOTTOM_DEAD_SPACE so the soft transparent top edge
+    // gently feathers into the bottom of the newest message without obscuring it.
+    let band_h = 38.0_f32;
     let band_rect = Rect::from_min_max(
         Pos2::new(chat_rect.min.x, (chat_rect.max.y - band_h).max(chat_rect.min.y)),
         chat_rect.max,
@@ -156,48 +159,46 @@ pub fn render_typing_gradient_bar(
 
     let t = ctx.input(|i| i.time) as f32;
     let pulse = if animate_dots {
-        0.85 + 0.15 * (t * 2.6).sin()
+        0.90 + 0.10 * (t * 2.2).sin()
     } else {
-        0.72
+        0.82
     };
 
     let accent = palette.accent;
-    let accent_hi = palette.accent_hover;
-    let bg = palette.panel_bg;
+    let base = palette.sidebar_bg;
+    let panel = palette.panel_bg;
 
-    let top_left = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 0);
-    let top_right = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 0);
-    let bot_left = Color32::from_rgba_unmultiplied(
-        accent.r(),
-        accent.g(),
-        accent.b(),
-        (96.0 * fade * pulse) as u8,
-    );
-    let bot_mid = Color32::from_rgba_unmultiplied(
-        accent_hi.r(),
-        accent_hi.g(),
-        accent_hi.b(),
-        (46.0 * fade * pulse) as u8,
-    );
+    // Subtle theme-harmonized blend (mostly surface tone with a whisper of the theme accent)
+    let mix_accent = |a: Color32, b: Color32, ratio: f32, alpha: u8| -> Color32 {
+        let r = (a.r() as f32 * (1.0 - ratio) + b.r() as f32 * ratio).round() as u8;
+        let g = (a.g() as f32 * (1.0 - ratio) + b.g() as f32 * ratio).round() as u8;
+        let bl = (a.b() as f32 * (1.0 - ratio) + b.b() as f32 * ratio).round() as u8;
+        Color32::from_rgba_unmultiplied(r, g, bl, alpha)
+    };
+
+    let top_left = mix_accent(base, accent, 0.12, 0);
+    let top_right = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 0);
+    let bot_left = mix_accent(base, accent, 0.24, (195.0 * fade * pulse) as u8);
+    let bot_mid = mix_accent(panel, accent, 0.10, (175.0 * fade * pulse) as u8);
     let bot_right = Color32::from_rgba_unmultiplied(
-        bg.r(),
-        bg.g(),
-        bg.b(),
-        (140.0 * fade) as u8,
+        base.r(),
+        base.g(),
+        base.b(),
+        (145.0 * fade) as u8,
     );
 
-    let text_a = (242.0 * fade) as u8;
+    let text_a = (215.0 * fade) as u8;
     let text_col = Color32::from_rgba_unmultiplied(
-        palette.text_primary.r(),
-        palette.text_primary.g(),
-        palette.text_primary.b(),
+        palette.text_muted.r(),
+        palette.text_muted.g(),
+        palette.text_muted.b(),
         text_a,
     );
     let dot_col = Color32::from_rgba_unmultiplied(
-        accent_hi.r(),
-        accent_hi.g(),
-        accent_hi.b(),
-        text_a,
+        accent.r(),
+        accent.g(),
+        accent.b(),
+        (200.0 * fade) as u8,
     );
 
     egui::Area::new(egui::Id::new(("typing_gradient_area", conv_key)))
@@ -209,8 +210,8 @@ pub fn render_typing_gradient_bar(
             let (rect, _) = ui.allocate_exact_size(band_rect.size(), Sense::empty());
             let painter = ui.painter();
 
-            // 6-vertex 2-segment GPU gradient quad (transparent top -> accent glow bottom-left -> subtle bottom-right)
-            let mid_x = rect.min.x + rect.width() * 0.45;
+            // 6-vertex 2-segment GPU gradient quad (transparent top -> gentle theme-tinted bottom)
+            let mid_x = rect.min.x + rect.width() * 0.42;
             let mut mesh = Mesh::default();
             mesh.vertices = vec![
                 Vertex { pos: Pos2::new(rect.min.x, rect.min.y), uv: WHITE_UV, color: top_left },
@@ -226,58 +227,52 @@ pub fn render_typing_gradient_bar(
             ];
             painter.add(egui::Shape::mesh(mesh));
 
-            // Subtle glowing bottom hairline accent bar
+            // Whisper-subtle bottom hairline accent
             let line_col = Color32::from_rgba_unmultiplied(
-                accent_hi.r(),
-                accent_hi.g(),
-                accent_hi.b(),
-                (165.0 * fade * pulse) as u8,
+                accent.r(),
+                accent.g(),
+                accent.b(),
+                (70.0 * fade * pulse) as u8,
             );
             painter.line_segment(
                 [
-                    Pos2::new(rect.min.x, rect.max.y - 1.0),
-                    Pos2::new(mid_x, rect.max.y - 1.0),
+                    Pos2::new(rect.min.x, rect.max.y - 0.5),
+                    Pos2::new(mid_x, rect.max.y - 0.5),
                 ],
-                Stroke::new(2.0_f32, line_col),
+                Stroke::new(1.0_f32, line_col),
             );
 
-            // Animated typing dots + italic label inside the lower portion of the dead-space band
-            let slide_y = (1.0 - fade) * 6.0;
-            let center_y = rect.max.y - 16.0 + slide_y;
-            let dots_start_x = rect.min.x + 16.0;
+            // Animated typing dots + subtle italic label tucked cleanly at the bottom
+            let slide_y = (1.0 - fade) * 4.0;
+            let center_y = rect.max.y - 12.0 + slide_y;
+            let dots_start_x = rect.min.x + 14.0;
             for i in 0..3 {
                 let bob = if animate_dots {
-                    ((t * 6.5 - i as f32 * 0.9).sin().max(0.0)) * 3.6
+                    ((t * 6.0 - i as f32 * 0.9).sin().max(0.0)) * 2.8
                 } else {
                     0.0
                 };
-                let cx = dots_start_x + i as f32 * 7.5;
-                let cy = center_y + 1.5 - bob;
-                painter.circle_filled(Pos2::new(cx, cy), 2.5, dot_col);
+                let cx = dots_start_x + i as f32 * 6.5;
+                let cy = center_y + 1.0 - bob;
+                painter.circle_filled(Pos2::new(cx, cy), 2.1, dot_col);
             }
             if animate_dots {
                 ctx.request_repaint();
             }
 
-            let galley = painter.layout_no_wrap(
-                label_text,
-                egui::FontId::proportional(12.5),
-                text_col,
-            );
-            let label_pos = Pos2::new(dots_start_x + 28.0, center_y - galley.size().y * 0.5);
-            // Render italic via RichText-style TextFormat galley
             let mut job = egui::text::LayoutJob::default();
             job.append(
-                galley.text(),
+                &label_text,
                 0.0,
                 egui::text::TextFormat {
-                    font_id: egui::FontId::proportional(12.5),
+                    font_id: egui::FontId::proportional(12.0),
                     color: text_col,
                     italics: true,
                     ..Default::default()
                 },
             );
             let italic_galley = ui.fonts(|f| f.layout_job(job));
+            let label_pos = Pos2::new(dots_start_x + 24.0, center_y - italic_galley.size().y * 0.5);
             painter.galley(label_pos, italic_galley, text_col);
         });
 }
