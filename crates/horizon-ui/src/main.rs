@@ -3,6 +3,7 @@
 mod app;
 mod audio;
 mod backup_modal;
+mod bbcode;
 mod bbcode_render;
 mod bbcode_select;
 mod char_select;

@@ -1,6 +1,7 @@
-use crate::bbcode_select::{
-    active_selection_bbcode, finish_bbcode_selection, SelectableAtom, StyleTags,
+use crate::bbcode::inline_layout::{
+    flatten_inline_items, render_styled_text_run, InlineItem, TextStyleState,
 };
+use crate::bbcode_select::{active_selection_bbcode, finish_bbcode_selection, SelectableAtom};
 use crate::hover_card::check_character_hover;
 use crate::media::{add_avatar_image, fit_media_size, ImageCache, MediaStatus};
 pub use crate::media_ui::{render_dm_media_embeds, render_hover_media_preview};
@@ -24,21 +25,6 @@ pub enum BBCodeAction {
         cm: f64,
         image_url: Option<String>,
     },
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TextStyleState {
-    tags: StyleTags,
-    scale: f32,
-}
-
-impl Default for TextStyleState {
-    fn default() -> Self {
-        Self {
-            tags: StyleTags::default(),
-            scale: 1.0,
-        }
-    }
 }
 
 pub struct BBCodeRenderCtx<'a> {
@@ -426,32 +412,6 @@ pub fn render_bbcode(
     action
 }
 
-fn apply_style(
-    text: &str,
-    style: TextStyleState,
-    palette: &ThemePalette,
-    base_size: f32,
-) -> RichText {
-    let mut rt = RichText::new(text).size((base_size * style.scale).max(9.0));
-    if style.tags.bold || style.tags.heading {
-        rt = rt.family(crate::fonts::bold_font_family());
-    }
-    if style.tags.italic {
-        rt = rt.italics();
-    }
-    if style.tags.underline {
-        rt = rt.underline();
-    }
-    if style.tags.strikethrough {
-        rt = rt.strikethrough();
-    }
-    if let Some(c) = style.tags.color {
-        let (r, g, b) = c.rgb(palette.dark);
-        rt = rt.color(Color32::from_rgb(r, g, b));
-    }
-    rt
-}
-
 fn attach_bbcode_text_context_menu(
     resp: &egui::Response,
     scope_id: &str,
@@ -500,105 +460,52 @@ fn render_nodes(
     atoms: &mut Vec<SelectableAtom>,
     action: &mut Option<BBCodeAction>,
 ) {
-    for node in nodes {
-        match node {
-            BBCodeNode::Text(s) => {
-                let mut parts = s.split('\n').peekable();
-                while let Some(raw_part) = parts.next() {
-                    let part = raw_part.trim_end_matches('\r');
-                    if !part.is_empty() {
-                        let rt = apply_style(part, style, rctx.palette, rctx.base_font_size);
-                        let wrap_w = ui.available_width().max(24.0);
-                        let galley = egui::WidgetText::from(rt).into_galley(
-                            ui,
-                            Some(egui::TextWrapMode::Wrap),
-                            wrap_w,
-                            egui::TextStyle::Body,
-                        );
-                        let (rect, lbl_resp) =
-                            ui.allocate_exact_size(galley.size(), Sense::click());
-                        ui.painter().galley(
-                            rect.min,
-                            galley.clone(),
-                            rctx.palette.text_primary,
-                        );
-                        crate::unit_convert::show_measurement_hover_on_galley(
-                            ui,
-                            &lbl_resp,
-                            rect.min,
-                            &galley,
-                            part,
-                            rctx.palette,
-                        );
-                        crate::unit_convert::capture_rclick_length_measurement(
-                            ui,
-                            &lbl_resp,
-                            rect.min,
-                            &galley,
-                            part,
-                        );
-                        atoms.push(SelectableAtom::Text {
-                            rect,
-                            galley_pos: rect.min,
-                            galley: Some(galley),
-                            text: part.to_string(),
-                            tags: style.tags,
-                        });
-                        let span_bb = crate::bbcode_select::serialize_all_atoms(
-                            &atoms[atoms.len() - 1..],
-                        );
-                        attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb, action);
-                    }
-                    if parts.peek().is_some() {
-                        atoms.push(SelectableAtom::Newline);
-                        ui.end_row();
-                    }
+    let mut items: Vec<InlineItem<'_>> = Vec::with_capacity(nodes.len());
+    flatten_inline_items(nodes, style, &mut items);
+
+    let mut i = 0usize;
+    while i < items.len() {
+        match items[i] {
+            InlineItem::TextSpan { .. } => {
+                let mut run: Vec<(&str, TextStyleState)> = Vec::new();
+                while let Some(InlineItem::TextSpan { text, style }) = items.get(i) {
+                    run.push((*text, *style));
+                    i += 1;
                 }
+                let lbl_resp = render_styled_text_run(
+                    ui,
+                    &run,
+                    rctx.palette,
+                    rctx.base_font_size,
+                    atoms,
+                );
+                let span_bb =
+                    crate::bbcode_select::serialize_all_atoms(&atoms[atoms.len() - 1..]);
+                attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb, action);
             }
-            BBCodeNode::Bold(c) => {
-                let mut s = style;
-                s.tags.bold = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
+            InlineItem::Newline => {
+                atoms.push(SelectableAtom::Newline);
+                ui.end_row();
+                i += 1;
             }
-            BBCodeNode::Italic(c) => {
-                let mut s = style;
-                s.tags.italic = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
+            InlineItem::Widget { node, style } => {
+                i += 1;
+                render_widget_node(ui, node, style, rctx, spoiler_counter, atoms, action);
             }
-            BBCodeNode::Underline(c) => {
-                let mut s = style;
-                s.tags.underline = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
-            }
-            BBCodeNode::Strikethrough(c) => {
-                let mut s = style;
-                s.tags.strikethrough = true;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
-            }
-            BBCodeNode::Sub(c) => {
-                let mut s = style;
-                s.tags.sub = true;
-                s.scale *= 0.8;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
-            }
-            BBCodeNode::Sup(c) => {
-                let mut s = style;
-                s.tags.sup = true;
-                s.scale *= 0.8;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
-            }
-            BBCodeNode::Small(c) => {
-                let mut s = style;
-                s.tags.small = true;
-                s.scale *= 0.8;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
-            }
-            BBCodeNode::Big(c) => {
-                let mut s = style;
-                s.tags.big = true;
-                s.scale *= 1.25;
-                render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
-            }
+        }
+    }
+}
+
+fn render_widget_node(
+    ui: &mut Ui,
+    node: &BBCodeNode,
+    style: TextStyleState,
+    rctx: &mut BBCodeRenderCtx<'_>,
+    spoiler_counter: &mut usize,
+    atoms: &mut Vec<SelectableAtom>,
+    action: &mut Option<BBCodeAction>,
+) {
+    match node {
             BBCodeNode::Heading(c) => {
                 ui.end_row();
                 let mut s = style;
@@ -776,11 +683,6 @@ fn render_nodes(
                     });
                 ui.add_space(3.0);
                 ui.end_row();
-            }
-            BBCodeNode::Color { color, children } => {
-                let mut s = style;
-                s.tags.color = Some(*color);
-                render_nodes(ui, children, s, rctx, spoiler_counter, atoms, action);
             }
             BBCodeNode::Spoiler(children) => {
                 let sid = format!("{}:sp:{}", rctx.scope_id, *spoiler_counter);
@@ -1078,6 +980,6 @@ fn render_nodes(
                     ui.end_row();
                 }
             }
-        }
+            _ => {}
     }
 }

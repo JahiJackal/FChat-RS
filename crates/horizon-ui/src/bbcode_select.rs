@@ -109,12 +109,22 @@ impl StyleTags {
 
 /// A single rendered unit inside a `render_bbcode` scope in reading order.
 pub enum SelectableAtom {
+    #[cfg_attr(not(test), allow(dead_code))]
     Text {
         rect: Rect,
         galley_pos: Pos2,
         galley: Option<Arc<Galley>>,
         text: String,
         tags: StyleTags,
+    },
+    /// Multi-style inline text run laid out in a single `LayoutJob` so closing tags like `[/b]`
+    /// never force a line break while still preserving exact per-span BBCode on copy.
+    RichText {
+        rect: Rect,
+        galley_pos: Pos2,
+        galley: Option<Arc<Galley>>,
+        text: String,
+        spans: Vec<(usize, usize, StyleTags)>,
     },
     /// Non-splittable inline element (`[eicon]`, `[icon]`, `[user]`, `[url]`, `[session]`, `[hr]`).
     Atomic {
@@ -127,7 +137,7 @@ pub enum SelectableAtom {
 impl SelectableAtom {
     fn char_len(&self) -> usize {
         match self {
-            Self::Text { text, .. } => text.chars().count(),
+            Self::Text { text, .. } | Self::RichText { text, .. } => text.chars().count(),
             Self::Atomic { .. } => 1,
             Self::Newline => 1,
         }
@@ -254,6 +264,26 @@ fn serialize_atoms_range(atoms: &[SelectableAtom], a: SelPoint, b: SelPoint) -> 
                     pending_text.push_str(slice);
                 }
             }
+            SelectableAtom::RichText { text, spans, .. } => {
+                for &(sp_start, sp_end, tags) in spans {
+                    let s0 = sp_start.max(local_start);
+                    let s1 = sp_end.min(local_end);
+                    if s0 >= s1 {
+                        continue;
+                    }
+                    let slice = char_slice(text, s0, s1);
+                    if slice.is_empty() {
+                        continue;
+                    }
+                    if pending_tags == Some(tags) {
+                        pending_text.push_str(slice);
+                    } else {
+                        flush_text(&mut out, &mut pending_tags, &mut pending_text);
+                        pending_tags = Some(tags);
+                        pending_text.push_str(slice);
+                    }
+                }
+            }
             SelectableAtom::Atomic { bbcode, .. } => {
                 flush_text(&mut out, &mut pending_tags, &mut pending_text);
                 out.push_str(bbcode);
@@ -291,6 +321,13 @@ fn hit_test_atoms(atoms: &[SelectableAtom], pos: Pos2) -> Option<SelPoint> {
     for (idx, atom) in atoms.iter().enumerate() {
         match atom {
             SelectableAtom::Text {
+                rect,
+                galley_pos,
+                galley,
+                text,
+                ..
+            }
+            | SelectableAtom::RichText {
                 rect,
                 galley_pos,
                 galley,
@@ -405,6 +442,11 @@ fn paint_selection(
                 galley_pos,
                 galley: Some(galley),
                 ..
+            }
+            | SelectableAtom::RichText {
+                galley_pos,
+                galley: Some(galley),
+                ..
             } => {
                 let min_c = galley.from_ccursor(CCursor::new(local_start));
                 let max_c = galley.from_ccursor(CCursor::new(local_end));
@@ -435,7 +477,9 @@ fn paint_selection(
                 painter.rect_filled(*rect, 4.0, sel_fill);
                 painter.rect_stroke(*rect, 4.0, atomic_stroke, egui::StrokeKind::Inside);
             }
-            SelectableAtom::Text { galley: None, .. } | SelectableAtom::Newline => {}
+            SelectableAtom::Text { galley: None, .. }
+            | SelectableAtom::RichText { galley: None, .. }
+            | SelectableAtom::Newline => {}
         }
     }
 }
