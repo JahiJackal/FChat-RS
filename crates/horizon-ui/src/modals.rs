@@ -208,6 +208,7 @@ pub struct ModalStates {
 
     // Measurement Visualiser modal
     pub visualize: crate::visualize_modal::VisualizeState,
+    pub vis_preset_draft: crate::visualize_presets::VisualiserPresetDraft,
 }
 
 impl Default for ActiveModal {
@@ -537,7 +538,7 @@ pub fn render_modals(
             }
         }
         ActiveModal::VisualizeMeasurement => {
-            crate::visualize_modal::show_visualize_modal(ctx, modals, palette);
+            crate::visualize_modal::show_visualize_modal(ctx, modals, general, palette);
         }
     }
 

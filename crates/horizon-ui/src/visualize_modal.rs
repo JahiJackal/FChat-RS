@@ -7,7 +7,11 @@ use crate::fonts::bold_font_family;
 use crate::modals::{show_centered_modal, ActiveModal, ModalStates};
 use crate::svg_silhouettes::{self, get_or_rasterize_silhouette, SvgSilhouetteDef};
 use crate::theme::ThemePalette;
+use crate::visualize_presets::{
+    copy_color_image_to_clipboard, crop_color_image, get_or_load_custom_preset_texture,
+};
 use egui::{Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Vec2};
+use fchat_storage::{CustomVisualiserPreset, GeneralSettings};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +115,14 @@ pub struct VisualizeState {
     pub subject: Option<String>,
     pub target_cm: f64,
     pub target_shape: TargetShape,
+    /// When set, renders the target measurement using the matching custom preset's PNG/SVG.
+    pub custom_target_preset_id: Option<String>,
     pub selected_refs: HashSet<RefObjectKind>,
+    pub selected_custom_refs: HashSet<String>,
+    pub pending_share_capture: bool,
+    pub last_stage_rect: Option<Rect>,
+    /// `(message, is_error, expiry_time_secs)`
+    pub share_status: Option<(String, bool, f64)>,
 }
 
 impl Default for VisualizeState {
@@ -121,7 +132,12 @@ impl Default for VisualizeState {
             subject: None,
             target_cm: 177.8,
             target_shape: TargetShape::Male,
+            custom_target_preset_id: None,
             selected_refs: HashSet::new(),
+            selected_custom_refs: HashSet::new(),
+            pending_share_capture: false,
+            last_stage_rect: None,
+            share_status: None,
         };
         s.apply_smart_defaults();
         s
@@ -139,6 +155,9 @@ impl VisualizeState {
         self.label = label;
         self.subject = subject.filter(|s| !s.trim().is_empty());
         self.target_cm = cm.max(0.5);
+        self.custom_target_preset_id = None;
+        self.pending_share_capture = false;
+        self.share_status = None;
         self.apply_smart_defaults();
         if let Some(sh) = preferred_shape {
             self.target_shape = sh;
@@ -147,6 +166,8 @@ impl VisualizeState {
 
     pub fn apply_smart_defaults(&mut self) {
         self.selected_refs.clear();
+        self.selected_custom_refs.clear();
+        self.custom_target_preset_id = None;
         let cm = self.target_cm;
         if cm < 42.0 {
             self.target_shape = TargetShape::Cylinder;
@@ -271,8 +292,20 @@ fn paint_svg_silhouette(
     max_w: f32,
 ) {
     let tex = get_or_rasterize_silhouette(ctx, def);
+    paint_textured_silhouette(painter, &tex, def.aspect(), cx, ground_y, h_px, max_w);
+}
+
+fn paint_textured_silhouette(
+    painter: &egui::Painter,
+    tex: &egui::TextureHandle,
+    aspect: f32,
+    cx: f32,
+    ground_y: f32,
+    h_px: f32,
+    max_w: f32,
+) {
     let draw_h = h_px.max(2.0);
-    let draw_w = (draw_h * def.aspect()).clamp(2.0, max_w.max(2.0));
+    let draw_w = (draw_h * aspect).clamp(2.0, max_w.max(2.0));
     let rect = Rect::from_min_max(
         Pos2::new(cx - draw_w * 0.5, ground_y - draw_h),
         Pos2::new(cx + draw_w * 0.5, ground_y),
@@ -337,10 +370,59 @@ pub fn infer_profile_shape(
 pub fn show_visualize_modal(
     ctx: &egui::Context,
     modals: &mut ModalStates,
+    general: &GeneralSettings,
     palette: &ThemePalette,
 ) {
+    let now_secs = ctx.input(|i| i.time);
     let mut open = true;
+    let mut open_preset_settings = false;
     let vis = &mut modals.visualize;
+
+    // Handle completed screenshot event for the Share button
+    if vis.pending_share_capture {
+        let shot = ctx.input(|i| {
+            i.events.iter().find_map(|ev| match ev {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(full_img) = shot {
+            vis.pending_share_capture = false;
+            let ppp = ctx.pixels_per_point();
+            let cropped = vis
+                .last_stage_rect
+                .and_then(|r| crop_color_image(&full_img, r, ppp));
+            match cropped {
+                Some(img) => match copy_color_image_to_clipboard(&img) {
+                    Ok(()) => {
+                        vis.share_status =
+                            Some(("Copied image to clipboard!".into(), false, now_secs + 3.5));
+                    }
+                    Err(e) => {
+                        vis.share_status = Some((e, true, now_secs + 5.0));
+                    }
+                },
+                None => {
+                    vis.share_status =
+                        Some(("Could not crop visualiser stage.".into(), true, now_secs + 4.0));
+                }
+            }
+        }
+    }
+
+    if let Some((_, _, exp)) = vis.share_status {
+        if now_secs >= exp {
+            vis.share_status = None;
+        }
+    }
+
+    // Clear stale custom target preset if it was deleted in Settings
+    if let Some(ref cid) = vis.custom_target_preset_id {
+        if !general.custom_visualiser_presets.iter().any(|p| &p.id == cid) {
+            vis.custom_target_preset_id = None;
+        }
+    }
+
     let title = if let Some(subj) = &vis.subject {
         format!(
             "Visualise: {subj} — {}  ({} • {})",
@@ -398,16 +480,42 @@ pub fn show_visualize_modal(
                                                 .color(palette.text_primary),
                                         );
                                         ui.add_space(4.0);
+                                        let selected_shape_label = vis
+                                            .custom_target_preset_id
+                                            .as_ref()
+                                            .and_then(|cid| {
+                                                general
+                                                    .custom_visualiser_presets
+                                                    .iter()
+                                                    .find(|p| &p.id == cid)
+                                                    .map(|p| format!("Custom: {}", p.name))
+                                            })
+                                            .unwrap_or_else(|| vis.target_shape.label().to_string());
                                         egui::ComboBox::from_id_salt("vis_target_shape_cb")
-                                            .selected_text(vis.target_shape.label())
+                                            .selected_text(selected_shape_label)
                                             .width(ui.available_width())
                                             .show_ui(ui, |ui| {
                                                 for &sh in TargetShape::ALL {
-                                                    ui.selectable_value(
-                                                        &mut vis.target_shape,
-                                                        sh,
-                                                        sh.label(),
-                                                    );
+                                                    let is_sel = vis.custom_target_preset_id.is_none()
+                                                        && vis.target_shape == sh;
+                                                    if ui.selectable_label(is_sel, sh.label()).clicked() {
+                                                        vis.target_shape = sh;
+                                                        vis.custom_target_preset_id = None;
+                                                    }
+                                                }
+                                                if !general.custom_visualiser_presets.is_empty() {
+                                                    ui.separator();
+                                                    for preset in &general.custom_visualiser_presets {
+                                                        let is_sel = vis
+                                                            .custom_target_preset_id
+                                                            .as_deref()
+                                                            == Some(preset.id.as_str());
+                                                        let lbl = format!("Custom: {}", preset.name);
+                                                        if ui.selectable_label(is_sel, lbl).clicked() {
+                                                            vis.custom_target_preset_id =
+                                                                Some(preset.id.clone());
+                                                        }
+                                                    }
                                                 }
                                             });
 
@@ -418,8 +526,51 @@ pub fn show_visualize_modal(
                                             }
                                             if ui.small_button("Clear Refs").clicked() {
                                                 vis.selected_refs.clear();
+                                                vis.selected_custom_refs.clear();
                                             }
                                         });
+                                        ui.add_space(4.0);
+                                        if ui
+                                            .small_button("Manage Custom Presets...")
+                                            .on_hover_text("Add or edit custom PNG/SVG presets in Settings")
+                                            .clicked()
+                                        {
+                                            open_preset_settings = true;
+                                        }
+
+                                        // Custom Presets category (if user has added any)
+                                        if !general.custom_visualiser_presets.is_empty() {
+                                            ui.add_space(8.0);
+                                            ui.separator();
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new("Custom Presets")
+                                                    .small()
+                                                    .family(bold_font_family())
+                                                    .color(palette.accent_hover),
+                                            );
+                                            ui.add_space(2.0);
+                                            for preset in &general.custom_visualiser_presets {
+                                                let mut checked =
+                                                    vis.selected_custom_refs.contains(&preset.id);
+                                                let lbl = format!(
+                                                    "{} ({})",
+                                                    preset.name,
+                                                    format_short_metric(preset.height_cm)
+                                                );
+                                                if ui
+                                                    .checkbox(&mut checked, RichText::new(lbl).small())
+                                                    .changed()
+                                                {
+                                                    if checked {
+                                                        vis.selected_custom_refs
+                                                            .insert(preset.id.clone());
+                                                    } else {
+                                                        vis.selected_custom_refs.remove(&preset.id);
+                                                    }
+                                                }
+                                            }
+                                        }
 
                                         let cats = [
                                             (RefCategory::Small, "Small Objects"),
@@ -463,8 +614,52 @@ pub fn show_visualize_modal(
                     Vec2::new(stage_w, total_h),
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| {
-                        let stage_size = Vec2::new(stage_w, total_h.max(240.0));
+                        // Compact action bar above the stage (kept outside the cropped screenshot)
+                        let toolbar_h = 30.0_f32;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(stage_w, toolbar_h),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                let share_btn = egui::Button::new(
+                                    RichText::new(if vis.pending_share_capture {
+                                        "Capturing..."
+                                    } else {
+                                        "Share (Copy Image)"
+                                    })
+                                    .small()
+                                    .strong()
+                                    .color(Color32::WHITE),
+                                )
+                                .fill(palette.accent)
+                                .min_size(Vec2::new(124.0, 24.0));
+                                if ui
+                                    .add_enabled(!vis.pending_share_capture, share_btn)
+                                    .on_hover_text(
+                                        "Capture the comparison chart and copy it to your clipboard",
+                                    )
+                                    .clicked()
+                                {
+                                    vis.pending_share_capture = true;
+                                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                                        egui::UserData::default(),
+                                    ));
+                                }
+
+                                if let Some((ref msg, is_err, _)) = vis.share_status {
+                                    let col = if is_err {
+                                        Color32::from_rgb(235, 95, 95)
+                                    } else {
+                                        Color32::from_rgb(90, 210, 130)
+                                    };
+                                    ui.label(RichText::new(msg).small().color(col));
+                                }
+                            },
+                        );
+
+                        let stage_h = (total_h - toolbar_h - 4.0).max(220.0);
+                        let stage_size = Vec2::new(stage_w, stage_h);
                         let (stage_rect, _) = ui.allocate_exact_size(stage_size, Sense::hover());
+                        vis.last_stage_rect = Some(stage_rect);
                         let painter = ui.painter_at(stage_rect);
 
                         // Crisp white background with subtle dark border
@@ -483,16 +678,26 @@ pub fn show_visualize_modal(
                             egui::StrokeKind::Inside,
                         );
 
-                        // Collect selected reference objects in canonical order
+                        // Collect selected built-in & custom reference objects
                         let active_refs: Vec<&RefObjectSpec> = REF_OBJECTS
                             .iter()
                             .filter(|r| vis.selected_refs.contains(&r.kind))
+                            .collect();
+                        let active_custom_refs: Vec<&CustomVisualiserPreset> = general
+                            .custom_visualiser_presets
+                            .iter()
+                            .filter(|p| vis.selected_custom_refs.contains(&p.id))
                             .collect();
 
                         let mut max_cm = vis.target_cm;
                         for r in &active_refs {
                             if r.height_cm > max_cm {
                                 max_cm = r.height_cm;
+                            }
+                        }
+                        for p in &active_custom_refs {
+                            if p.height_cm > max_cm {
+                                max_cm = p.height_cm;
                             }
                         }
                         let scale_max_cm = (max_cm * 1.14).max(1.0);
@@ -569,23 +774,47 @@ pub fn show_visualize_modal(
                             dx += 11.0;
                         }
 
-                        // Lay out slots evenly: [Target Measurement] + [Active Reference Objects]
-                        let total_items = 1 + active_refs.len();
+                        // Lay out slots evenly: [Target] + [Custom Refs] + [Built-in Refs]
+                        let total_items = 1 + active_custom_refs.len() + active_refs.len();
                         let slot_w = plot_w / (total_items as f32);
                         let max_item_w = (slot_w * 0.78).max(16.0);
 
-                        // 1. Paint Target Measurement SVG Silhouette (slot 0)
+                        // 1. Paint Target Measurement Silhouette (slot 0)
                         {
                             let cx = plot_left + slot_w * 0.5;
-                            paint_svg_silhouette(
-                                ui.ctx(),
-                                &painter,
-                                target_shape_svg(vis.target_shape),
-                                cx,
-                                ground_y,
-                                target_h_px,
-                                max_item_w,
-                            );
+                            let custom_tex = vis
+                                .custom_target_preset_id
+                                .as_ref()
+                                .and_then(|cid| {
+                                    general
+                                        .custom_visualiser_presets
+                                        .iter()
+                                        .find(|p| &p.id == cid)
+                                })
+                                .and_then(|p| {
+                                    get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                });
+                            if let Some((tex, aspect)) = custom_tex {
+                                paint_textured_silhouette(
+                                    &painter,
+                                    &tex,
+                                    aspect,
+                                    cx,
+                                    ground_y,
+                                    target_h_px,
+                                    max_item_w,
+                                );
+                            } else {
+                                paint_svg_silhouette(
+                                    ui.ctx(),
+                                    &painter,
+                                    target_shape_svg(vis.target_shape),
+                                    cx,
+                                    ground_y,
+                                    target_h_px,
+                                    max_item_w,
+                                );
+                            }
 
                             // Small accent measurement cap above target silhouette
                             let cap_lbl = vis.label.clone();
@@ -644,9 +873,64 @@ pub fn show_visualize_modal(
                             );
                         }
 
-                        // 2. Paint Reference Object SVG Silhouettes (slots 1..N)
-                        for (i, spec) in active_refs.iter().enumerate() {
+                        // 2. Paint Custom Preset Reference Silhouettes
+                        for (i, preset) in active_custom_refs.iter().enumerate() {
                             let cx = plot_left + slot_w * (i as f32 + 1.5);
+                            let h_px = ((preset.height_cm * px_per_cm) as f32).max(2.0);
+                            if let Some((tex, aspect)) =
+                                get_or_load_custom_preset_texture(ui.ctx(), &preset.image_path)
+                            {
+                                paint_textured_silhouette(
+                                    &painter,
+                                    &tex,
+                                    aspect,
+                                    cx,
+                                    ground_y,
+                                    h_px,
+                                    max_item_w,
+                                );
+                            } else {
+                                paint_svg_silhouette(
+                                    ui.ctx(),
+                                    &painter,
+                                    svg_silhouettes::SVG_BOX_PILLAR,
+                                    cx,
+                                    ground_y,
+                                    h_px,
+                                    max_item_w,
+                                );
+                            }
+
+                            let name_g = painter.layout_no_wrap(
+                                preset.name.clone(),
+                                egui::FontId::new(11.0, bold_font_family()),
+                                ink_col,
+                            );
+                            painter.galley(
+                                Pos2::new(cx - name_g.size().x * 0.5, ground_y + 7.0),
+                                name_g,
+                                ink_col,
+                            );
+                            let dim_g = painter.layout_no_wrap(
+                                format!(
+                                    "{} ({})",
+                                    format_short_metric(preset.height_cm),
+                                    format_short_imperial(preset.height_cm)
+                                ),
+                                egui::FontId::proportional(10.0),
+                                sub_ink,
+                            );
+                            painter.galley(
+                                Pos2::new(cx - dim_g.size().x * 0.5, ground_y + 23.0),
+                                dim_g,
+                                sub_ink,
+                            );
+                        }
+
+                        // 3. Paint Built-in Reference Object SVG Silhouettes
+                        let builtin_offset = active_custom_refs.len();
+                        for (i, spec) in active_refs.iter().enumerate() {
+                            let cx = plot_left + slot_w * ((builtin_offset + i) as f32 + 1.5);
                             let h_px = ((spec.height_cm * px_per_cm) as f32).max(2.0);
                             paint_svg_silhouette(
                                 ui.ctx(),
@@ -689,7 +973,10 @@ pub fn show_visualize_modal(
         },
     );
 
-    if !open {
+    if open_preset_settings {
+        modals.settings_tab = 5;
+        modals.active = ActiveModal::Settings;
+    } else if !open {
         modals.active = modals.return_to_modal.take().unwrap_or(ActiveModal::None);
     }
 }

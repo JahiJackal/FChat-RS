@@ -315,6 +315,26 @@ impl Default for SpellcheckLanguage {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CustomVisualiserPreset {
+    pub id: String,
+    pub name: String,
+    pub height_cm: f64,
+    pub image_path: PathBuf,
+}
+
+impl Default for CustomVisualiserPreset {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            height_cm: 100.0,
+            image_path: PathBuf::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralSettings {
@@ -366,6 +386,7 @@ pub struct GeneralSettings {
     pub check_for_updates: bool,
     pub dismissed_update_version: Option<String>,
     pub auto_backup: AutoBackupSettings,
+    pub custom_visualiser_presets: Vec<CustomVisualiserPreset>,
 }
 
 impl Default for GeneralSettings {
@@ -419,6 +440,7 @@ impl Default for GeneralSettings {
             check_for_updates: true,
             dismissed_update_version: None,
             auto_backup: AutoBackupSettings::default(),
+            custom_visualiser_presets: Vec::new(),
         }
     }
 }

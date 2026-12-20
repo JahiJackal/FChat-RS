@@ -29,6 +29,7 @@ mod updater;
 mod uploader;
 mod user_list;
 mod visualize_modal;
+mod visualize_presets;
 
 use app::HorizonApp;
 

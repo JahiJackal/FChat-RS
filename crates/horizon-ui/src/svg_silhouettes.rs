@@ -12,6 +12,8 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
     let mut cur_contour: Vec<[f32; 2]> = Vec::new();
     let mut cur = [0.0_f32, 0.0_f32];
     let mut start = [0.0_f32, 0.0_f32];
+    let mut last_cubic_ctrl: Option<[f32; 2]> = None;
+    let mut last_quad_ctrl: Option<[f32; 2]> = None;
     let mut i = 0usize;
     let mut cmd = b'M';
 
@@ -33,6 +35,8 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
                     cur_contour.clear();
                 }
                 cur = start;
+                last_cubic_ctrl = None;
+                last_quad_ctrl = None;
                 continue;
             }
         }
@@ -54,6 +58,8 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
                 }
                 start = cur;
                 cur_contour.push(cur);
+                last_cubic_ctrl = None;
+                last_quad_ctrl = None;
                 // Subsequent coordinate pairs after M/m are implicit L/l
                 cmd = if cmd == b'm' { b'l' } else { b'L' };
             }
@@ -67,16 +73,22 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
                     [x, y]
                 };
                 cur_contour.push(cur);
+                last_cubic_ctrl = None;
+                last_quad_ctrl = None;
             }
             b'H' | b'h' => {
                 let Some(x) = next_f32(&mut i) else { break };
                 cur[0] = if cmd == b'h' { cur[0] + x } else { x };
                 cur_contour.push(cur);
+                last_cubic_ctrl = None;
+                last_quad_ctrl = None;
             }
             b'V' | b'v' => {
                 let Some(y) = next_f32(&mut i) else { break };
                 cur[1] = if cmd == b'v' { cur[1] + y } else { y };
                 cur_contour.push(cur);
+                last_cubic_ctrl = None;
+                last_quad_ctrl = None;
             }
             b'C' | b'c' => {
                 let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x), Some(y)) = (
@@ -99,21 +111,33 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
                 } else {
                     (cur, [x1, y1], [x2, y2], [x, y])
                 };
-                const STEPS: usize = 16;
-                for s in 1..=STEPS {
-                    let t = s as f32 / STEPS as f32;
-                    let mt = 1.0 - t;
-                    let px = mt * mt * mt * p0[0]
-                        + 3.0 * mt * mt * t * p1[0]
-                        + 3.0 * mt * t * t * p2[0]
-                        + t * t * t * p3[0];
-                    let py = mt * mt * mt * p0[1]
-                        + 3.0 * mt * mt * t * p1[1]
-                        + 3.0 * mt * t * t * p2[1]
-                        + t * t * t * p3[1];
-                    cur_contour.push([px, py]);
-                }
+                flatten_cubic(&mut cur_contour, p0, p1, p2, p3);
                 cur = p3;
+                last_cubic_ctrl = Some(p2);
+                last_quad_ctrl = None;
+            }
+            b'S' | b's' => {
+                let (Some(x2), Some(y2), Some(x), Some(y)) = (
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                ) else {
+                    break;
+                };
+                let p1 = match last_cubic_ctrl {
+                    Some(prev) => [2.0 * cur[0] - prev[0], 2.0 * cur[1] - prev[1]],
+                    None => cur,
+                };
+                let (p2, p3) = if cmd == b's' {
+                    ([cur[0] + x2, cur[1] + y2], [cur[0] + x, cur[1] + y])
+                } else {
+                    ([x2, y2], [x, y])
+                };
+                flatten_cubic(&mut cur_contour, cur, p1, p2, p3);
+                cur = p3;
+                last_cubic_ctrl = Some(p2);
+                last_quad_ctrl = None;
             }
             b'Q' | b'q' => {
                 let (Some(x1), Some(y1), Some(x), Some(y)) = (
@@ -129,15 +153,68 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
                 } else {
                     (cur, [x1, y1], [x, y])
                 };
-                const STEPS: usize = 12;
-                for s in 1..=STEPS {
-                    let t = s as f32 / STEPS as f32;
-                    let mt = 1.0 - t;
-                    let px = mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0];
-                    let py = mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1];
-                    cur_contour.push([px, py]);
-                }
+                flatten_quad(&mut cur_contour, p0, p1, p2);
                 cur = p2;
+                last_quad_ctrl = Some(p1);
+                last_cubic_ctrl = None;
+            }
+            b'T' | b't' => {
+                let (Some(x), Some(y)) = (next_f32(&mut i), next_f32(&mut i)) else {
+                    break;
+                };
+                let p1 = match last_quad_ctrl {
+                    Some(prev) => [2.0 * cur[0] - prev[0], 2.0 * cur[1] - prev[1]],
+                    None => cur,
+                };
+                let p2 = if cmd == b't' {
+                    [cur[0] + x, cur[1] + y]
+                } else {
+                    [x, y]
+                };
+                flatten_quad(&mut cur_contour, cur, p1, p2);
+                cur = p2;
+                last_quad_ctrl = Some(p1);
+                last_cubic_ctrl = None;
+            }
+            b'A' | b'a' => {
+                let (
+                    Some(rx),
+                    Some(ry),
+                    Some(x_rot),
+                    Some(large_arc),
+                    Some(sweep),
+                    Some(x),
+                    Some(y),
+                ) = (
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                    next_f32(&mut i),
+                )
+                else {
+                    break;
+                };
+                let end = if cmd == b'a' {
+                    [cur[0] + x, cur[1] + y]
+                } else {
+                    [x, y]
+                };
+                flatten_arc(
+                    &mut cur_contour,
+                    cur,
+                    end,
+                    rx,
+                    ry,
+                    x_rot,
+                    large_arc != 0.0,
+                    sweep != 0.0,
+                );
+                cur = end;
+                last_cubic_ctrl = None;
+                last_quad_ctrl = None;
             }
             _ => {
                 i += 1;
@@ -149,6 +226,105 @@ pub fn parse_svg_path(d: &str) -> Vec<Vec<[f32; 2]>> {
         contours.push(cur_contour);
     }
     contours
+}
+
+fn flatten_cubic(out: &mut Vec<[f32; 2]>, p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2]) {
+    const STEPS: usize = 16;
+    for s in 1..=STEPS {
+        let t = s as f32 / STEPS as f32;
+        let mt = 1.0 - t;
+        let px = mt * mt * mt * p0[0]
+            + 3.0 * mt * mt * t * p1[0]
+            + 3.0 * mt * t * t * p2[0]
+            + t * t * t * p3[0];
+        let py = mt * mt * mt * p0[1]
+            + 3.0 * mt * mt * t * p1[1]
+            + 3.0 * mt * t * t * p2[1]
+            + t * t * t * p3[1];
+        out.push([px, py]);
+    }
+}
+
+fn flatten_quad(out: &mut Vec<[f32; 2]>, p0: [f32; 2], p1: [f32; 2], p2: [f32; 2]) {
+    const STEPS: usize = 12;
+    for s in 1..=STEPS {
+        let t = s as f32 / STEPS as f32;
+        let mt = 1.0 - t;
+        let px = mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0];
+        let py = mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1];
+        out.push([px, py]);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flatten_arc(
+    out: &mut Vec<[f32; 2]>,
+    p0: [f32; 2],
+    p1: [f32; 2],
+    rx_in: f32,
+    ry_in: f32,
+    x_rot_deg: f32,
+    large_arc: bool,
+    sweep: bool,
+) {
+    let mut rx = rx_in.abs();
+    let mut ry = ry_in.abs();
+    if rx < 1e-4 || ry < 1e-4 || ((p0[0] - p1[0]).abs() < 1e-5 && (p0[1] - p1[1]).abs() < 1e-5) {
+        out.push(p1);
+        return;
+    }
+    let phi = x_rot_deg.to_radians();
+    let (sin_p, cos_p) = phi.sin_cos();
+    let dx2 = (p0[0] - p1[0]) * 0.5;
+    let dy2 = (p0[1] - p1[1]) * 0.5;
+    let x1p = cos_p * dx2 + sin_p * dy2;
+    let y1p = -sin_p * dx2 + cos_p * dy2;
+
+    let lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if lam > 1.0 {
+        let s = lam.sqrt();
+        rx *= s;
+        ry *= s;
+    }
+
+    let rx2 = rx * rx;
+    let ry2 = ry * ry;
+    let num = (rx2 * ry2 - rx2 * y1p * y1p - ry2 * x1p * x1p).max(0.0);
+    let den = (rx2 * y1p * y1p + ry2 * x1p * x1p).max(1e-9);
+    let coef = (num / den).sqrt() * if large_arc == sweep { -1.0 } else { 1.0 };
+    let cxp = coef * (rx * y1p / ry);
+    let cyp = coef * (-ry * x1p / rx);
+
+    let cx = cos_p * cxp - sin_p * cyp + (p0[0] + p1[0]) * 0.5;
+    let cy = sin_p * cxp + cos_p * cyp + (p0[1] + p1[1]) * 0.5;
+
+    let angle = |ux: f32, uy: f32, vx: f32, vy: f32| -> f32 {
+        let dot = ux * vx + uy * vy;
+        let len = ((ux * ux + uy * uy) * (vx * vx + vy * vy)).sqrt().max(1e-9);
+        let a = (dot / len).clamp(-1.0, 1.0).acos();
+        if ux * vy - uy * vx < 0.0 { -a } else { a }
+    };
+
+    let ux = (x1p - cxp) / rx;
+    let uy = (y1p - cyp) / ry;
+    let vx = (-x1p - cxp) / rx;
+    let vy = (-y1p - cyp) / ry;
+    let theta1 = angle(1.0, 0.0, ux, uy);
+    let mut dtheta = angle(ux, uy, vx, vy);
+    if !sweep && dtheta > 0.0 {
+        dtheta -= std::f32::consts::TAU;
+    } else if sweep && dtheta < 0.0 {
+        dtheta += std::f32::consts::TAU;
+    }
+
+    let steps = ((dtheta.abs() / (std::f32::consts::PI / 12.0)).ceil() as usize).clamp(4, 48);
+    for s in 1..=steps {
+        let a = theta1 + dtheta * (s as f32 / steps as f32);
+        let (sa, ca) = a.sin_cos();
+        let px = cx + cos_p * rx * ca - sin_p * ry * sa;
+        let py = cy + sin_p * rx * ca + cos_p * ry * sa;
+        out.push([px, py]);
+    }
 }
 
 fn tokenize_svg_path(d: &str) -> Vec<String> {
@@ -180,6 +356,21 @@ fn tokenize_svg_path(d: &str) -> Vec<String> {
                     break;
                 }
             }
+            // Optional scientific notation exponent (e.g. 1.2e-4)
+            if i < len && (bytes[i] == b'e' || bytes[i] == b'E') {
+                let exp_start = i;
+                i += 1;
+                if i < len && (bytes[i] == b'+' || bytes[i] == b'-') {
+                    i += 1;
+                }
+                let digits_start = i;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == digits_start {
+                    i = exp_start;
+                }
+            }
             out.push(d[start..i].to_string());
         } else {
             i += 1;
@@ -197,14 +388,207 @@ pub fn rasterize_svg_silhouette(
     target_px_h: usize,
     ink: Color32,
 ) -> ColorImage {
+    let contours = parse_svg_path(path_d);
+    rasterize_contours(&contours, 0.0, 0.0, vb_w, vb_h, target_px_h, ink)
+}
+
+/// Rasterize a full user-supplied `.svg` document (extracting `<path>`, `<rect>`, `<circle>`,
+/// `<ellipse>`, `<polygon>` elements) tightly cropped to its contour bounds so its height
+/// matches the configured preset measurement accurately.
+pub fn rasterize_svg_document(
+    svg_text: &str,
+    target_px_h: usize,
+    ink: Color32,
+) -> Result<ColorImage, String> {
+    let mut contours: Vec<Vec<[f32; 2]>> = Vec::new();
+    let bytes = svg_text.as_bytes();
+    let mut pos = 0usize;
+
+    while let Some(rel_lt) = svg_text[pos..].find('<') {
+        let tag_start = pos + rel_lt;
+        let Some(rel_gt) = svg_text[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end = tag_start + rel_gt;
+        let tag_body = svg_text[tag_start + 1..tag_end].trim();
+        pos = tag_end + 1;
+
+        if tag_body.starts_with('/') || tag_body.starts_with('!') || tag_body.starts_with('?') {
+            continue;
+        }
+        let name_end = tag_body
+            .find(|c: char| c.is_ascii_whitespace() || c == '/')
+            .unwrap_or(tag_body.len());
+        let tag_name = tag_body[..name_end].to_ascii_lowercase();
+        let attrs = &tag_body[name_end..];
+
+        match tag_name.as_str() {
+            "path" => {
+                if let Some(d) = extract_xml_attr(attrs, "d") {
+                    contours.extend(parse_svg_path(&d));
+                }
+            }
+            "rect" => {
+                let x = extract_xml_attr(attrs, "x").and_then(|s| parse_svg_num(&s)).unwrap_or(0.0);
+                let y = extract_xml_attr(attrs, "y").and_then(|s| parse_svg_num(&s)).unwrap_or(0.0);
+                if let (Some(w), Some(h)) = (
+                    extract_xml_attr(attrs, "width").and_then(|s| parse_svg_num(&s)),
+                    extract_xml_attr(attrs, "height").and_then(|s| parse_svg_num(&s)),
+                ) {
+                    if w > 0.0 && h > 0.0 {
+                        contours.push(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+                    }
+                }
+            }
+            "circle" => {
+                let cx = extract_xml_attr(attrs, "cx").and_then(|s| parse_svg_num(&s)).unwrap_or(0.0);
+                let cy = extract_xml_attr(attrs, "cy").and_then(|s| parse_svg_num(&s)).unwrap_or(0.0);
+                if let Some(r) = extract_xml_attr(attrs, "r").and_then(|s| parse_svg_num(&s)) {
+                    if r > 0.0 {
+                        contours.push(make_ellipse_contour(cx, cy, r, r, 40));
+                    }
+                }
+            }
+            "ellipse" => {
+                let cx = extract_xml_attr(attrs, "cx").and_then(|s| parse_svg_num(&s)).unwrap_or(0.0);
+                let cy = extract_xml_attr(attrs, "cy").and_then(|s| parse_svg_num(&s)).unwrap_or(0.0);
+                if let (Some(rx), Some(ry)) = (
+                    extract_xml_attr(attrs, "rx").and_then(|s| parse_svg_num(&s)),
+                    extract_xml_attr(attrs, "ry").and_then(|s| parse_svg_num(&s)),
+                ) {
+                    if rx > 0.0 && ry > 0.0 {
+                        contours.push(make_ellipse_contour(cx, cy, rx, ry, 40));
+                    }
+                }
+            }
+            "polygon" | "polyline" => {
+                if let Some(pts_str) = extract_xml_attr(attrs, "points") {
+                    let nums: Vec<f32> = tokenize_svg_path(&pts_str)
+                        .into_iter()
+                        .filter_map(|t| t.parse::<f32>().ok())
+                        .collect();
+                    let pts: Vec<[f32; 2]> = nums.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+                    if pts.len() >= 3 {
+                        contours.push(pts);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let _ = bytes;
+    }
+
+    if contours.is_empty() {
+        return Err("No supported SVG shapes (<path>, <rect>, <circle>, <ellipse>, <polygon>) found.".into());
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for c in &contours {
+        for &[x, y] in c {
+            if x.is_finite() && y.is_finite() {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    let bw = max_x - min_x;
+    let bh = max_y - min_y;
+    if !bw.is_finite() || !bh.is_finite() || bw <= 1e-4 || bh <= 1e-4 {
+        return Err("SVG geometry has zero width or height.".into());
+    }
+
+    Ok(rasterize_contours(&contours, min_x, min_y, bw, bh, target_px_h, ink))
+}
+
+fn make_ellipse_contour(cx: f32, cy: f32, rx: f32, ry: f32, segs: usize) -> Vec<[f32; 2]> {
+    (0..segs)
+        .map(|i| {
+            let a = std::f32::consts::TAU * (i as f32 / segs as f32);
+            [cx + rx * a.cos(), cy + ry * a.sin()]
+        })
+        .collect()
+}
+
+fn parse_svg_num(s: &str) -> Option<f32> {
+    let trimmed = s
+        .trim()
+        .trim_end_matches("px")
+        .trim_end_matches("pt")
+        .trim_end_matches('%');
+    trimmed.parse::<f32>().ok()
+}
+
+fn extract_xml_attr(attrs: &str, name: &str) -> Option<String> {
+    let bytes = attrs.as_bytes();
+    let name_bytes = name.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        let key_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let key = &bytes[key_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let quote = bytes[i];
+        if quote != b'"' && quote != b'\'' {
+            continue;
+        }
+        i += 1;
+        let val_start = i;
+        while i < bytes.len() && bytes[i] != quote {
+            i += 1;
+        }
+        let val_end = i;
+        if i < bytes.len() {
+            i += 1;
+        }
+        if key.eq_ignore_ascii_case(name_bytes) {
+            return Some(attrs[val_start..val_end].to_string());
+        }
+    }
+    None
+}
+
+fn rasterize_contours(
+    contours: &[Vec<[f32; 2]>],
+    min_x: f32,
+    min_y: f32,
+    vb_w: f32,
+    vb_h: f32,
+    target_px_h: usize,
+    ink: Color32,
+) -> ColorImage {
     let h = target_px_h.max(32);
-    let w = ((h as f32) * (vb_w / vb_h)).round().max(16.0) as usize;
+    let w = ((h as f32) * (vb_w / vb_h)).round().clamp(16.0, 1536.0) as usize;
     let sx = w as f32 / vb_w;
     let sy = h as f32 / vb_h;
 
-    let contours = parse_svg_path(path_d);
     let mut edges: Vec<(f32, f32, f32, f32)> = Vec::new();
-    for contour in &contours {
+    for contour in contours {
         let n = contour.len();
         if n < 3 {
             continue;
@@ -212,8 +596,8 @@ pub fn rasterize_svg_silhouette(
         for i in 0..n {
             let a = contour[i];
             let b = contour[(i + 1) % n];
-            let (x0, y0) = (a[0] * sx, a[1] * sy);
-            let (x1, y1) = (b[0] * sx, b[1] * sy);
+            let (x0, y0) = ((a[0] - min_x) * sx, (a[1] - min_y) * sy);
+            let (x1, y1) = ((b[0] - min_x) * sx, (b[1] - min_y) * sy);
             if (y0 - y1).abs() > 1e-5 {
                 if y0 < y1 {
                     edges.push((x0, y0, x1, y1));

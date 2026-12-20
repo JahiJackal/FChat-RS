@@ -10,12 +10,13 @@ use fchat_protocol::CLIENT_VERSION;
 use fchat_storage::{ChatLayoutMode, ColorblindMode, GeneralSettings, ThemeKind};
 use std::path::PathBuf;
 
-const SETTINGS_CATEGORIES: [(usize, &str); 5] = [
+const SETTINGS_CATEGORIES: [(usize, &str); 6] = [
     (0, "Appearance"),
     (1, "Chat & BBCode"),
     (2, "Notifications & Pings"),
     (3, "Logging & Idle"),
     (4, "Image Uploader"),
+    (5, "Visualiser"),
 ];
 
 pub fn show_settings(
@@ -177,6 +178,9 @@ pub fn show_settings(
                                         ui, modals, general, palette, actions,
                                     ),
                                     4 => render_image_uploader_tab(
+                                        ui, modals, general, palette, actions,
+                                    ),
+                                    5 => crate::visualize_presets::render_visualiser_settings_tab(
                                         ui, modals, general, palette, actions,
                                     ),
                                     _ => {}
