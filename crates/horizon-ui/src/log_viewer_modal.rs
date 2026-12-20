@@ -210,6 +210,7 @@ pub fn show_log_viewer_modal(
 
             ScrollArea::vertical()
                 .id_salt(("log_viewer_scroll", &modals.log_char, &modals.log_conv_key))
+                .drag_to_scroll(false)
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .show(ui, |ui| {

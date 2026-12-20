@@ -3486,7 +3486,9 @@ fn render_chat_view(
                             }
                             ui.separator();
                             if let Some(prof) = profiles.get(&partner.to_lowercase()) {
-                                ScrollArea::vertical().show(ui, |ui| {
+                                ScrollArea::vertical()
+                                    .drag_to_scroll(false)
+                                    .show(ui, |ui| {
                                     let parser = BBCodeParser::standard();
                                     let nodes = parser.parse(&prof.description);
                                     let mut rctx = BBCodeRenderCtx {
@@ -3965,7 +3967,10 @@ fn render_chat_view(
                         if let Some(cid) = &conv_chan_id {
                             if let Some(desc) = sess.channels.get(&cid.to_lowercase()).map(|c| c.description.clone()) {
                                 ui.separator();
-                                ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                ScrollArea::vertical()
+                                    .max_height(150.0)
+                                    .drag_to_scroll(false)
+                                    .show(ui, |ui| {
                                     let parser = BBCodeParser::chat()
                                         .with_disallowed(general.disallowed_tags.clone());
                                     let nodes = parser.parse(&desc);
@@ -4105,6 +4110,7 @@ fn render_chat_view(
                 .id_salt(format!("msg_scroll:{conv_key}"))
                 .max_height(feed_height)
                 .stick_to_bottom(true)
+                .drag_to_scroll(false)
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .show(ui, |ui| {
