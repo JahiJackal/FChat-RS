@@ -362,11 +362,52 @@ pub fn render_bbcode(
     nodes: &[BBCodeNode],
     rctx: &mut BBCodeRenderCtx<'_>,
 ) -> Option<BBCodeAction> {
+    render_bbcode_inner(ui, nodes, rctx, None, false)
+}
+
+/// Render a `/me` action message with `<sender>` prepended inline in bold italic `sender_color`,
+/// flowing seamlessly into the italicized action body inside the same wrapped `LayoutJob`.
+pub fn render_action_bbcode(
+    ui: &mut Ui,
+    sender: &str,
+    sender_color: Color32,
+    raw_body: &str,
+    nodes: &[BBCodeNode],
+    rctx: &mut BBCodeRenderCtx<'_>,
+) -> Option<BBCodeAction> {
+    let prefix = if sender.is_empty() {
+        None
+    } else {
+        Some((
+            crate::chat::widgets::format_action_sender_prefix(sender, raw_body),
+            sender_color,
+        ))
+    };
+    render_bbcode_inner(
+        ui,
+        nodes,
+        rctx,
+        prefix.as_ref().map(|(p, c)| (p.as_str(), *c)),
+        true,
+    )
+}
+
+fn render_bbcode_inner(
+    ui: &mut Ui,
+    nodes: &[BBCodeNode],
+    rctx: &mut BBCodeRenderCtx<'_>,
+    action_prefix: Option<(&str, Color32)>,
+    default_italic: bool,
+) -> Option<BBCodeAction> {
     let mut action = None;
     let mut spoiler_counter = 0usize;
     let mut atoms: Vec<SelectableAtom> = Vec::new();
     let has_eicon = contains_eicon(nodes);
     let lines = split_ast_lines(nodes);
+    let mut base_style = TextStyleState::default();
+    if default_italic {
+        base_style.tags.italic = true;
+    }
 
     let block_resp = ui.vertical(|ui| {
         if has_eicon {
@@ -377,7 +418,8 @@ pub fn render_bbcode(
             if line_idx > 0 {
                 atoms.push(SelectableAtom::Newline);
             }
-            if line_nodes.is_empty() {
+            let line_prefix = if line_idx == 0 { action_prefix } else { None };
+            if line_nodes.is_empty() && line_prefix.is_none() {
                 // Preserve intentional blank lines
                 ui.add_space((rctx.base_font_size * 0.65).max(8.0));
                 continue;
@@ -394,10 +436,11 @@ pub fn render_bbcode(
                     if has_eicon {
                         ui.spacing_mut().item_spacing.y = 0.0;
                     }
-                    render_nodes(
+                    render_nodes_with_prefix(
                         ui,
                         line_nodes,
-                        TextStyleState::default(),
+                        base_style,
+                        line_prefix,
                         rctx,
                         &mut spoiler_counter,
                         &mut atoms,
@@ -460,7 +503,31 @@ fn render_nodes(
     atoms: &mut Vec<SelectableAtom>,
     action: &mut Option<BBCodeAction>,
 ) {
-    let mut items: Vec<InlineItem<'_>> = Vec::with_capacity(nodes.len());
+    render_nodes_with_prefix(ui, nodes, style, None, rctx, spoiler_counter, atoms, action);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_nodes_with_prefix(
+    ui: &mut Ui,
+    nodes: &[BBCodeNode],
+    style: TextStyleState,
+    leading_prefix: Option<(&str, Color32)>,
+    rctx: &mut BBCodeRenderCtx<'_>,
+    spoiler_counter: &mut usize,
+    atoms: &mut Vec<SelectableAtom>,
+    action: &mut Option<BBCodeAction>,
+) {
+    let mut items: Vec<InlineItem<'_>> = Vec::with_capacity(nodes.len() + 1);
+    if let Some((prefix_text, prefix_col)) = leading_prefix {
+        let mut pstyle = style;
+        pstyle.tags.bold = true;
+        pstyle.tags.italic = true;
+        pstyle.override_color = Some(prefix_col);
+        items.push(InlineItem::TextSpan {
+            text: prefix_text,
+            style: pstyle,
+        });
+    }
     flatten_inline_items(nodes, style, &mut items);
 
     let mut i = 0usize;
@@ -796,14 +863,14 @@ fn render_widget_node(
                 } else {
                     name.clone()
                 };
-                let mut rt = RichText::new(display)
-                    .family(crate::fonts::bold_font_family())
-                    .size(rctx.base_font_size)
-                    .color(color);
-                if rctx.underline_users {
-                    rt = rt.underline();
-                }
-                let resp = ui.add(egui::Label::new(rt).selectable(false).sense(Sense::click()));
+                let resp = crate::chat::widgets::clickable_character_name(
+                    ui,
+                    &display,
+                    color,
+                    rctx.base_font_size,
+                    style.tags.italic,
+                    rctx.underline_users,
+                );
                 atoms.push(SelectableAtom::Atomic {
                     rect: resp.rect,
                     bbcode: format!("[user]{name}[/user]"),

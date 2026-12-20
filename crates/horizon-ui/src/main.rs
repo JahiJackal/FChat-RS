@@ -7,6 +7,7 @@ mod bbcode;
 mod bbcode_render;
 mod bbcode_select;
 mod char_select;
+mod chat;
 mod chat_overlays;
 mod fonts;
 mod friend_modal;

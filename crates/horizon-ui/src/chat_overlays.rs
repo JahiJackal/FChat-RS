@@ -3,9 +3,8 @@
 
 use crate::theme::ThemePalette;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
-use egui::{Color32, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, Rect, Sense, Stroke, Vec2};
 use fchat_core::ConversationKind;
-use fchat_protocol::TypingStatus;
 
 #[derive(Clone, Copy)]
 struct SavedScrollAnchor {
@@ -298,117 +297,6 @@ pub fn render_scroll_to_bottom_button(
     });
 
     clicked
-}
-
-/// Floating frosted Typing Indicator Overlay rendered above the bottom-left of a DM chat feed.
-pub fn render_typing_indicator_overlay(
-    ctx: &egui::Context,
-    conv_key: &str,
-    conv_name: &str,
-    typing_state: TypingStatus,
-    chat_rect: Rect,
-    modal_open: bool,
-    palette: &ThemePalette,
-) {
-    let is_active = !modal_open && typing_state != TypingStatus::Clear;
-    let fade_id = egui::Id::new(("typing_overlay_fade", conv_key));
-    let last_label_id = egui::Id::new(("typing_overlay_last_lbl", conv_key));
-    let fade = ctx.animate_bool_with_time(fade_id, is_active, 0.22);
-
-    if is_active {
-        let lbl = match typing_state {
-            TypingStatus::Typing => format!("{conv_name} is typing"),
-            TypingStatus::Paused => format!("{conv_name} has entered text"),
-            TypingStatus::Clear => String::new(),
-        };
-        ctx.data_mut(|d| d.insert_temp(last_label_id, (lbl, typing_state == TypingStatus::Typing)));
-    }
-
-    if fade <= 0.01 {
-        return;
-    }
-
-    let (label_text, animate_dots) = ctx
-        .data(|d| d.get_temp::<(String, bool)>(last_label_id))
-        .unwrap_or_else(|| (format!("{conv_name} is typing"), true));
-    let slide_y = (1.0 - fade) * 6.0;
-    let anchor = egui::pos2(chat_rect.min.x + 12.0, chat_rect.max.y - 34.0 + slide_y);
-
-    let bg_a = (228.0 * fade) as u8;
-    let border_a = (150.0 * fade) as u8;
-    let text_a = (240.0 * fade) as u8;
-    let shadow_a = (115.0 * fade) as u8;
-    let bg_col = Color32::from_rgba_unmultiplied(
-        palette.panel_bg.r(),
-        palette.panel_bg.g(),
-        palette.panel_bg.b(),
-        bg_a,
-    );
-    let border_col = Color32::from_rgba_unmultiplied(
-        palette.accent.r(),
-        palette.accent.g(),
-        palette.accent.b(),
-        border_a,
-    );
-    let text_col = Color32::from_rgba_unmultiplied(
-        palette.text_primary.r(),
-        palette.text_primary.g(),
-        palette.text_primary.b(),
-        text_a,
-    );
-    let dot_col = Color32::from_rgba_unmultiplied(
-        palette.accent_hover.r(),
-        palette.accent_hover.g(),
-        palette.accent_hover.b(),
-        text_a,
-    );
-
-    egui::Area::new(egui::Id::new(("typing_overlay_area", conv_key)))
-        .order(egui::Order::Foreground)
-        .fixed_pos(anchor)
-        .interactable(false)
-        .sense(Sense::empty())
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(bg_col)
-                .stroke(Stroke::new(1.0_f32, border_col))
-                .corner_radius(13.0)
-                .inner_margin(egui::Margin::symmetric(11, 5))
-                .shadow(egui::epaint::Shadow {
-                    offset: [0, 4],
-                    blur: 14,
-                    spread: 1,
-                    color: Color32::from_black_alpha(shadow_a),
-                })
-                .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let (dots_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(22.0, 14.0), Sense::empty());
-                        let t = ctx.input(|i| i.time) as f32;
-                        for i in 0..3 {
-                            let bob = if animate_dots {
-                                ((t * 6.5 - i as f32 * 0.9).sin().max(0.0)) * 3.5
-                            } else {
-                                0.0
-                            };
-                            let cx = dots_rect.min.x + 4.0 + i as f32 * 7.0;
-                            let cy = dots_rect.center().y + 1.5 - bob;
-                            ui.painter()
-                                .circle_filled(egui::pos2(cx, cy), 2.4, dot_col);
-                        }
-                        if animate_dots {
-                            ctx.request_repaint();
-                        }
-                        ui.label(
-                            RichText::new(label_text)
-                                .small()
-                                .italics()
-                                .color(text_col),
-                        );
-                    });
-                });
-        });
 }
 
 /// Format a chat message timestamp in local time, automatically prepending the date whenever

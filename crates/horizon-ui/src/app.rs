@@ -4216,6 +4216,9 @@ fn render_chat_view(
                         }
                     }
                     images.reset_fetch_priority();
+                    // Reserve bottom dead space below the newest message for breathing room
+                    // and the gradient typing indicator bar in DMs.
+                    ui.add_space(crate::chat::widgets::CHAT_BOTTOM_DEAD_SPACE);
                     if force_scroll_bottom {
                         ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                     }
@@ -4256,7 +4259,7 @@ fn render_chat_view(
                 );
             }
             if conv_kind == ConversationKind::Private {
-                crate::chat_overlays::render_typing_indicator_overlay(
+                crate::chat::widgets::render_typing_gradient_bar(
                     ctx,
                     &conv_key,
                     &conv_name,
@@ -5426,21 +5429,6 @@ fn render_chat_message_group(
                                     }
                                 }
                                 LogMessageType::Action => {
-                                    let resp = ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&msg.sender)
-                                                .strong()
-                                                .italics()
-                                                .color(sender_color),
-                                        )
-                                        .sense(Sense::click()),
-                                    );
-                                    check_character_hover(ui, &resp, &msg.sender);
-                                    if resp.clicked() {
-                                        actions.push(ModalAction::OpenProfile(msg.sender.clone()));
-                                    } else if resp.secondary_clicked() {
-                                        actions.push(ModalAction::OpenUserMenu(msg.sender.clone()));
-                                    }
                                     let mut rctx = BBCodeRenderCtx {
                                         palette,
                                         colorblind: general.colorblind_mode,
@@ -5456,7 +5444,14 @@ fn render_chat_message_group(
                                         underline_users: !is_console,
                                         pinned_eicons: &general.pinned_eicons,
                                     };
-                                    if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
+                                    if let Some(act) = crate::bbcode_render::render_action_bbcode(
+                                        ui,
+                                        &msg.sender,
+                                        sender_color,
+                                        &body_text,
+                                        &nodes,
+                                        &mut rctx,
+                                    ) {
                                         push_bbcode_action(act, actions);
                                     }
                                 }
@@ -5477,13 +5472,13 @@ fn render_chat_message_group(
                                                     .color(palette.warning),
                                             );
                                         }
-                                        let resp = ui.add(
-                                            egui::Label::new(
-                                                RichText::new(format!("{}:", msg.sender))
-                                                    .strong()
-                                                    .color(sender_color),
-                                            )
-                                            .sense(Sense::click()),
+                                        let resp = crate::chat::widgets::clickable_character_name(
+                                            ui,
+                                            &format!("{}:", msg.sender),
+                                            sender_color,
+                                            general.font_size,
+                                            false,
+                                            false,
                                         );
                                         check_character_hover(ui, &resp, &msg.sender);
                                         if resp.clicked() {
@@ -5614,13 +5609,13 @@ fn render_chat_message_group(
                                 // Header rendered once for the whole fused card
                                 if !first.sender.is_empty() {
                                     ui.horizontal(|ui| {
-                                        let resp = ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&first.sender)
-                                                    .strong()
-                                                    .color(sender_color),
-                                            )
-                                            .sense(Sense::click()),
+                                        let resp = crate::chat::widgets::clickable_character_name(
+                                            ui,
+                                            &first.sender,
+                                            sender_color,
+                                            general.font_size,
+                                            false,
+                                            false,
                                         );
                                         check_character_hover(ui, &resp, &first.sender);
                                         if resp.clicked() {
@@ -5706,7 +5701,19 @@ fn render_chat_message_group(
                                         underline_users: !is_console,
                                         pinned_eicons: &general.pinned_eicons,
                                     };
-                                    if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
+                                    let act = if msg.msg_type == LogMessageType::Action {
+                                        crate::bbcode_render::render_action_bbcode(
+                                            ui,
+                                            &msg.sender,
+                                            sender_color,
+                                            &body_text,
+                                            &nodes,
+                                            &mut rctx,
+                                        )
+                                    } else {
+                                        render_bbcode(ui, &nodes, &mut rctx)
+                                    };
+                                    if let Some(act) = act {
                                         push_bbcode_action(act, actions);
                                     }
 

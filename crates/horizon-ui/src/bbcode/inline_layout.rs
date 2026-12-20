@@ -14,6 +14,7 @@ use fchat_bbcode::BBCodeNode;
 pub struct TextStyleState {
     pub tags: StyleTags,
     pub scale: f32,
+    pub override_color: Option<Color32>,
 }
 
 impl Default for TextStyleState {
@@ -21,6 +22,7 @@ impl Default for TextStyleState {
         Self {
             tags: StyleTags::default(),
             scale: 1.0,
+            override_color: None,
         }
     }
 }
@@ -125,7 +127,9 @@ fn text_format_for_style(
     } else {
         FontFamily::Proportional
     };
-    let color = if let Some(c) = style.tags.color {
+    let color = if let Some(c) = style.override_color {
+        c
+    } else if let Some(c) = style.tags.color {
         let (r, g, b) = c.rgb(palette.dark);
         Color32::from_rgb(r, g, b)
     } else {
