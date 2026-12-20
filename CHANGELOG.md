@@ -4,6 +4,32 @@ All notable changes to **F-Chat RS** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.4] - 2026-12-20
+
+### Changed
+- **Rebranded to Feather**:
+  - Renamed the application, binary (`feather`), desktop entry, window titles, and release artifacts to **Feather** with a new pearl-white feather icon on a twilight-indigo to sky-cyan badge.
+  - Preserves 100% backwards compatibility with existing `fchat-rs` and `horizon-rs` data directories, saved passwords, and Horizon backups.
+- **Measurement Visualiser Upgrades (`visualiser/stage.rs`, `visualiser/sidebar.rs`)**:
+  - Enlarged the Visualiser modal to match the Profile screen's 92% viewport dimensions.
+  - Preserved exact natural aspect ratios for every SVG and picture (uniformly scaling the vertical ruler when wide items need horizontal room instead of squishing them).
+  - Made all left-sidebar categories collapsible, added a collapsible **Add Input** menu (supporting custom name, height/unit, shape/preset, and optional custom image URL), and added **Copy BBCode** buttons (`[url=...]Visualiser: <size>[/url]`) for custom presets.
+- **Chat UX & Polish (`chat/widgets.rs`)**:
+  - Added clear hover feedback on clickable character names (hand cursor, smoothly animated tinted pill, and underline).
+  - `/me` posts now render `<person>` inline before the action message in bold-italic sender color inside the same wrapped line.
+  - Added subtle bottom breathing room below the newest message with a smooth, theme-blended quadratic gradient typing indicator bar (no hard dividing edge).
+  - Recent Conversations modal now stays open when clicking **Open PM** / **Join** so you can open multiple conversations in quick succession.
+  - Left-sidebar PM hover cards now show conversation-appropriate actions (`Left-click: Open Conversation • Middle-click: Close • Drag: Reorder`).
+  - Disabled click-and-drag scrolling in chat and log feeds so dragging with a mouse cleanly selects text.
+
+### Fixed
+- **Inline BBCode Line Breaks (`bbcode/inline_layout.rs`)**:
+  - Batched consecutive inline styled text nodes (`[b]`, `[i]`, `[u]`, `[s]`, `[color]`, `[big]`, `[small]`, `[sub]`, `[sup]`) into a single `LayoutJob`, eliminating spurious line breaks after closing formatting tags while preserving exact BBCode drag-selection.
+- **Linux Saved Password Persistence Across Reboots**:
+  - Saved passwords on Linux now always persist to an owner-only (`0600`) file in `data_dir` (and automatically backfill from the volatile kernel `keyutils` session keyring), fixing password prompts after every reboot.
+
+---
+
 ## [0.8.3] - 2026-12-20
 
 ### Added
