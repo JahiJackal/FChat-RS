@@ -1595,12 +1595,12 @@ fn show_profile_viewer(
                                                         .family(bold_font_family())
                                                         .color(palette.text_muted),
                                                 );
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(&val)
-                                                            .color(palette.text_primary),
-                                                    )
-                                                    .wrap(),
+                                                crate::unit_convert::add_label_with_measurement_hover(
+                                                    ui,
+                                                    &val,
+                                                    RichText::new(&val)
+                                                        .color(palette.text_primary),
+                                                    palette,
                                                 );
                                                 ui.add_space(5.0);
                                             }
@@ -2881,9 +2881,11 @@ fn render_kink_card(
                 ui.add_space(3.0);
                 ui.separator();
                 ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(RichText::new(desc).small().color(palette.text_muted))
-                        .wrap(),
+                crate::unit_convert::add_label_with_measurement_hover(
+                    ui,
+                    desc,
+                    RichText::new(desc).small().color(palette.text_muted),
+                    palette,
                 );
             }
         })

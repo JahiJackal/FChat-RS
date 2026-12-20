@@ -502,6 +502,14 @@ fn render_nodes(
                             galley.clone(),
                             rctx.palette.text_primary,
                         );
+                        crate::unit_convert::show_measurement_hover_on_galley(
+                            ui,
+                            &lbl_resp,
+                            rect.min,
+                            &galley,
+                            part,
+                            rctx.palette,
+                        );
                         atoms.push(SelectableAtom::Text {
                             rect,
                             galley_pos: rect.min,

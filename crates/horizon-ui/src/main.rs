@@ -23,6 +23,7 @@ mod sidebar_list;
 mod spellcheck;
 mod status_modal;
 mod theme;
+mod unit_convert;
 mod updater;
 mod uploader;
 mod user_list;
