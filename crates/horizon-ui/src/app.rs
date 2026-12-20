@@ -2433,7 +2433,7 @@ impl eframe::App for HorizonApp {
                 ActiveModal::None | ActiveModal::CharacterSearch
             )
         {
-            if let Some((hovered_name, source_order)) = get_hovered_character(ctx) {
+            if let Some((hovered_name, source_order, hover_hint)) = get_hovered_character(ctx) {
                 if let Some(TabMode::Connected(sess)) =
                     self.tabs.get(self.active_tab_idx).map(|t| &t.mode)
                 {
@@ -2441,6 +2441,7 @@ impl eframe::App for HorizonApp {
                         ctx,
                         &hovered_name,
                         source_order,
+                        hover_hint,
                         sess,
                         &self.memos,
                         &self.general,

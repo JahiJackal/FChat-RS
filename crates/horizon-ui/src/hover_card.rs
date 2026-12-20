@@ -16,6 +16,21 @@ use std::collections::{HashMap, HashSet};
 const HOVERED_CHAR_KEY: &str = "fchat_rs_hovered_character_card";
 const HOVER_CARD_OVERLAY_KEY: &str = "fchat_rs_hover_card_overlay_state";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HoverActionHint {
+    Profile,
+    Conversation,
+}
+
+impl HoverActionHint {
+    fn footer_text(self) -> &'static str {
+        match self {
+            Self::Profile => "Left-click: Profile  •  Right-click: Options",
+            Self::Conversation => "Left-click: Open Conversation  •  Middle-click: Close  •  Drag: Reorder",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct HoverCardOverlayState {
     rect: Rect,
@@ -27,7 +42,7 @@ pub fn clear_hovered_character(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.insert_temp(
             egui::Id::new(HOVERED_CHAR_KEY),
-            None::<(String, Order)>,
+            None::<(String, Order, HoverActionHint)>,
         )
     });
 }
@@ -41,11 +56,17 @@ pub fn clear_hover_card_overlay(ctx: &egui::Context) {
 /// through the top-left hover card if the card is currently covering the pointer (since egui 0.31's
 /// `hit_test` blocks `resp.hovered()` behind any `Area` containing widgets).
 pub fn check_character_hover(ui: &egui::Ui, resp: &egui::Response, name: &str) {
-    check_character_hover_rect(ui, resp.hovered(), resp.rect, name);
+    check_character_hover_rect_with_hint(ui, resp.hovered(), resp.rect, name, HoverActionHint::Profile);
 }
 
-/// Same as `check_character_hover` for custom-painted rows with an explicit hover flag & rect.
-pub fn check_character_hover_rect(ui: &egui::Ui, hovered: bool, rect: Rect, name: &str) {
+/// Same as `check_character_hover` for custom-painted rows with an explicit hover flag, rect, and footer hint.
+pub fn check_character_hover_rect_with_hint(
+    ui: &egui::Ui,
+    hovered: bool,
+    rect: Rect,
+    name: &str,
+    hint: HoverActionHint,
+) {
     if name.is_empty() {
         return;
     }
@@ -55,7 +76,7 @@ pub fn check_character_hover_rect(ui: &egui::Ui, hovered: bool, rect: Rect, name
         ctx.data_mut(|d| {
             d.insert_temp(
                 egui::Id::new(HOVERED_CHAR_KEY),
-                Some((name.to_string(), order)),
+                Some((name.to_string(), order, hint)),
             );
         });
         return;
@@ -71,7 +92,7 @@ pub fn check_character_hover_rect(ui: &egui::Ui, hovered: bool, rect: Rect, name
                         ctx.data_mut(|d| {
                             d.insert_temp(
                                 egui::Id::new(HOVERED_CHAR_KEY),
-                                Some((name.to_string(), order)),
+                                Some((name.to_string(), order, hint)),
                             );
                         });
                     }
@@ -81,10 +102,12 @@ pub fn check_character_hover_rect(ui: &egui::Ui, hovered: bool, rect: Rect, name
     }
 }
 
-/// Read the character currently hovered this frame along with its layer order (if any).
-pub fn get_hovered_character(ctx: &egui::Context) -> Option<(String, Order)> {
-    ctx.data(|d| d.get_temp::<Option<(String, Order)>>(egui::Id::new(HOVERED_CHAR_KEY)))
-        .flatten()
+/// Read the character currently hovered this frame along with its layer order and action hint (if any).
+pub fn get_hovered_character(ctx: &egui::Context) -> Option<(String, Order, HoverActionHint)> {
+    ctx.data(|d| {
+        d.get_temp::<Option<(String, Order, HoverActionHint)>>(egui::Id::new(HOVERED_CHAR_KEY))
+    })
+    .flatten()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,6 +115,7 @@ pub fn render_character_hover_card(
     ctx: &egui::Context,
     name: &str,
     source_order: Order,
+    hint: HoverActionHint,
     sess: &ChatSession,
     memos: &HashMap<String, (u64, String)>,
     general: &GeneralSettings,
@@ -267,7 +291,7 @@ pub fn render_character_hover_card(
 
                     ui.add_space(5.0);
                     ui.label(
-                        RichText::new("Left-click: Profile  •  Right-click: Options")
+                        RichText::new(hint.footer_text())
                             .size(10.5)
                             .color(palette.text_muted),
                     );

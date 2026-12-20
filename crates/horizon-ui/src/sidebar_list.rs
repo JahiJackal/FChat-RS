@@ -1,6 +1,6 @@
 //! Sidebar conversation list cards (Private Messages & Channels) with drag-and-drop reordering.
 
-use crate::hover_card::check_character_hover_rect;
+use crate::hover_card::{check_character_hover_rect_with_hint, HoverActionHint};
 use crate::icons::{paint_icon, IconKind};
 use crate::media::{add_avatar_image, ImageCache};
 use crate::theme::ThemePalette;
@@ -686,11 +686,12 @@ pub fn render_pm_card(
             row_rect.min,
             egui::pos2(close_rect.min.x, row_rect.max.y),
         );
-        check_character_hover_rect(
+        check_character_hover_rect_with_hint(
             ui,
             row_hovered && !close_resp.hovered(),
             hover_rect,
             partner,
+            HoverActionHint::Conversation,
         );
     }
 
