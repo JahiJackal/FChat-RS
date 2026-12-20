@@ -146,7 +146,7 @@ pub async fn check_latest_github_release() -> Result<Option<ReleaseInfo>, String
     let title = gh
         .name
         .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| format!("F-Chat RS {}", gh.tag_name));
+        .unwrap_or_else(|| format!("Feather {}", gh.tag_name));
 
     Ok(Some(ReleaseInfo {
         tag_name: gh.tag_name,

@@ -35,7 +35,7 @@ pub fn show_settings(
     show_centered_modal(
         ctx,
         "settings",
-        "F-Chat RS Settings",
+        "Feather Settings",
         [modal_w, modal_h],
         palette,
         &mut open,
@@ -121,7 +121,7 @@ pub fn show_settings(
                                         |ui| {
                                             ui.label(
                                                 RichText::new(format!(
-                                                    "F-Chat RS v{CLIENT_VERSION}"
+                                                    "Feather v{CLIENT_VERSION}"
                                                 ))
                                                 .small()
                                                 .color(palette.text_muted),
@@ -576,13 +576,13 @@ fn render_logging_idle_tab(
     });
     ui.separator();
     ui.label(
-        RichText::new("Log Directory (leave empty for default F-Chat RS data folder):").strong(),
+        RichText::new("Log Directory (leave empty for default Feather data folder):").strong(),
     );
     ui.horizontal(|ui| {
         let dir_w = (ui.available_width() - 170.0).max(200.0);
         ui.add(
             egui::TextEdit::singleline(&mut modals.custom_log_dir_buf)
-                .hint_text("Default (~/.local/share/fchat-rs)")
+                .hint_text("Default (~/.local/share/feather)")
                 .desired_width(dir_w),
         );
         if ui.button("📂 Browse...").clicked() {

@@ -47,14 +47,14 @@ pub(crate) fn render_login_view(
                     // Header
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("F-Chat RS")
+                            RichText::new("Feather")
                                 .family(bold_font_family())
                                 .size(22.0)
                                 .color(palette.text_primary),
                         );
                         ui.add_space(2.0);
                         ui.label(
-                            RichText::new("Sign in with your F-List account")
+                            RichText::new("Lightweight native F-Chat client")
                                 .size(13.0)
                                 .color(palette.text_muted),
                         );

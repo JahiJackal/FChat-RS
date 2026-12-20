@@ -16,7 +16,7 @@ pub const STATIC_BASE_URL: &str = "https://static.f-list.net/";
 pub const EICON_BASE_URL: &str = "https://xariah.net/eicons/Home/EiconsDataBase/base.doc";
 pub const EICON_DELTA_URL: &str = "https://xariah.net/eicons/Home/EiconsDataDeltaSince/";
 
-pub const CLIENT_NAME: &str = "F-Chat RS";
+pub const CLIENT_NAME: &str = "Feather";
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Validate an F-List character or eicon name (`^[a-zA-Z0-9_\-\s]+$`).

@@ -217,7 +217,7 @@ pub fn inspect_horizon_backup(zip_path: &Path) -> Result<BackupInspection, Backu
             let mut s = String::new();
             if entry.read_to_string(&mut s).is_ok() {
                 if let Ok(m) = serde_json::from_str::<HorizonManifest>(&s) {
-                    if m.app == "horizon" || m.app == "fchat-rs" {
+                    if m.app == "horizon" || m.app == "fchat-rs" || m.app == "feather" {
                         manifest = Some(m);
                     }
                 }

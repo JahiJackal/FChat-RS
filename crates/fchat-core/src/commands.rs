@@ -285,7 +285,7 @@ pub fn parse_slash_command(
             Err(e) => e,
         },
         "/elf" => ParsedCommandAction::Info(
-            "Elf Fact: F-Chat RS runs natively in Rust with zero Electron RAM overhead!".into(),
+            "Elf Fact: Feather runs natively in Rust with zero Electron RAM overhead!".into(),
         ),
 
         // Channel Op / Owner commands

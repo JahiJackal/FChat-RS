@@ -60,8 +60,8 @@ fn main() -> eframe::Result {
         .init();
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_app_id("fchat-rs")
-        .with_title("F-Chat RS — Native F-Chat Client")
+        .with_app_id("feather")
+        .with_title("Feather — Lightweight F-Chat Client")
         .with_inner_size([1280.0, 820.0])
         .with_min_inner_size([760.0, 520.0])
         .with_drag_and_drop(true);
@@ -93,7 +93,7 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "F-Chat RS",
+        "Feather",
         options,
         Box::new(|cc| Ok(Box::new(HorizonApp::new(cc)))),
     )

@@ -130,7 +130,7 @@ impl ImageUploadManager {
             ctx,
             String::new(),
             true,
-            "fchat-rs-test.png".into(),
+            "feather-test.png".into(),
             png,
             settings,
         )

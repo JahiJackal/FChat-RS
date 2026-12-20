@@ -591,7 +591,7 @@ impl SettingsStore {
     /// - On Linux, `keyring`'s `linux-native` backend uses the volatile in-memory kernel `keyutils`
     ///   keyring (cleared on reboot), so we always persist to the `0o600` file in `data_dir` as well.
     pub fn save_password(&self, account: &str, password: &str) {
-        if let Ok(entry) = keyring::Entry::new("fchat-rs-flist", account) {
+        if let Ok(entry) = keyring::Entry::new("feather-flist", account) {
             if entry.set_password(password).is_ok() {
                 #[cfg(not(target_os = "linux"))]
                 return;
@@ -626,7 +626,7 @@ impl SettingsStore {
         let path = self
             .data_dir
             .join(format!(".cred_{}", safe_path_component(account)));
-        for service in ["fchat-rs-flist", "horizon-rs-flist"] {
+        for service in ["feather-flist", "fchat-rs-flist", "horizon-rs-flist"] {
             if let Ok(entry) = keyring::Entry::new(service, account) {
                 if let Ok(pw) = entry.get_password() {
                     if !pw.is_empty() {
@@ -651,7 +651,7 @@ impl SettingsStore {
     }
 
     pub fn clear_password(&self, account: &str) {
-        for service in ["fchat-rs-flist", "horizon-rs-flist"] {
+        for service in ["feather-flist", "fchat-rs-flist", "horizon-rs-flist"] {
             if let Ok(entry) = keyring::Entry::new(service, account) {
                 let _ = entry.delete_credential();
             }

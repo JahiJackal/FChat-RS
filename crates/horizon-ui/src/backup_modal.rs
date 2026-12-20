@@ -218,7 +218,7 @@ fn render_import_tab(
 ) {
     ui.label(
         RichText::new(
-            "Restore an F-Chat RS backup (.zip) or migrate from a Horizon backup archive (.zip). Supports v2 JSON logs and v1 binary logs.",
+            "Restore a Feather backup (.zip) or migrate from a Horizon / F-Chat RS backup archive (.zip). Supports v2 JSON logs and v1 binary logs.",
         )
         .small()
         .color(palette.text_muted),
@@ -230,7 +230,7 @@ fn render_import_tab(
         ui.add_enabled(
             !modals.backup_in_progress,
             egui::TextEdit::singleline(&mut modals.backup_path_input)
-                .hint_text("/path/to/fchat-rs-backup.zip or horizon-export.zip")
+                .hint_text("/path/to/feather-backup.zip or horizon-export.zip")
                 .desired_width(input_w),
         );
         if ui
@@ -322,8 +322,8 @@ fn render_import_tab(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let summary = if let Some(m) = &insp.manifest {
-                    let source = if m.app == "fchat-rs" {
-                        "F-Chat RS Backup"
+                    let source = if m.app == "feather" || m.app == "fchat-rs" {
+                        "Feather Backup"
                     } else {
                         "Horizon Backup"
                     };
@@ -529,7 +529,7 @@ fn render_export_tab(
     let Some(inv) = modals.local_backup_inventory.clone() else {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Scanning local F-Chat RS data...");
+            ui.label("Scanning local Feather data...");
         });
         return;
     };

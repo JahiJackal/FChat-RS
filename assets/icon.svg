@@ -1,32 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <!-- Twilight indigo to vibrant Horizon-RS rust-amber sunset gradient -->
-    <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#141838"/>
-      <stop offset="36%" stop-color="#2D2863"/>
-      <stop offset="66%" stop-color="#8F345C"/>
-      <stop offset="86%" stop-color="#E26332"/>
-      <stop offset="100%" stop-color="#F7B348"/>
+    <!-- Airy twilight-indigo to crisp sky-cyan gradient evoking lightness & speed -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#152042"/>
+      <stop offset="48%" stop-color="#234886"/>
+      <stop offset="82%" stop-color="#2A84B8"/>
+      <stop offset="100%" stop-color="#58C4DC"/>
     </linearGradient>
 
-    <radialGradient id="sunGlow" cx="50%" cy="86%" r="62%">
-      <stop offset="0%" stop-color="#FFE48F" stop-opacity="0.95"/>
-      <stop offset="35%" stop-color="#F57D38" stop-opacity="0.72"/>
-      <stop offset="70%" stop-color="#B03762" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#141838" stop-opacity="0"/>
+    <radialGradient id="airGlow" cx="72%" cy="24%" r="64%">
+      <stop offset="0%" stop-color="#B9F2FF" stop-opacity="0.48"/>
+      <stop offset="45%" stop-color="#56B4E9" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#152042" stop-opacity="0"/>
     </radialGradient>
 
     <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
-      <stop offset="50%" stop-color="#A8B4FF" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#FFE082" stop-opacity="0.52"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#A8E0FF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#B5F5FF" stop-opacity="0.55"/>
     </linearGradient>
 
-    <linearGradient id="emblemGrad" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="featherGrad" x1="0.85" y1="0.08" x2="0.15" y2="0.92">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="72%" stop-color="#F2F4FD"/>
-      <stop offset="100%" stop-color="#DDE2F7"/>
+      <stop offset="62%" stop-color="#F1F8FF"/>
+      <stop offset="100%" stop-color="#CDE9FA"/>
     </linearGradient>
 
     <clipPath id="badgeClip">
@@ -34,72 +32,82 @@
     </clipPath>
 
     <filter id="badgeShadow" x="-10%" y="-10%" width="120%" height="125%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0A0C1D" flood-opacity="0.45"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#080F22" flood-opacity="0.42"/>
     </filter>
 
-    <filter id="emblemShadow" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1A0E2E" flood-opacity="0.45"/>
+    <filter id="featherShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#0B1B3B" flood-opacity="0.42"/>
     </filter>
 
-    <!-- Mask to punch true transparent cutouts for the hair swoosh & eyes so sunset shows through -->
-    <mask id="emblemCutouts">
+    <!-- Negative-space rachis (central quill vein) & delicate barb notches -->
+    <mask id="featherCutouts">
       <rect x="0" y="0" width="512" height="512" fill="white"/>
-      <!-- True negative-space hair swoosh curving in from between the ears -->
+      <!-- Curved inner shaft slit tapering toward the tip -->
+      <path
+        fill="none"
+        stroke="black"
+        stroke-width="11"
+        stroke-linecap="round"
+        d="M 156 356 C 210 296 276 226 356 154"
+      />
+      <!-- Crisp upper-left vane notch cutting cleanly through the outer edge -->
       <path
         fill="black"
-        d="M 203 196
-           C 232 214 274 214 294 236
-           C 305 248 304 268 292 280
-           C 294 262 286 248 268 242
-           C 246 234 220 236 203 220 Z"
+        d="M 192 154 L 266 206 L 254 218 L 178 184 Z"
       />
-      <!-- Eye cutouts -->
-      <circle cx="204" cy="320" r="27" fill="black"/>
-      <circle cx="308" cy="320" r="27" fill="black"/>
+      <!-- Crisp lower-right vane notch cutting cleanly through the outer edge -->
+      <path
+        fill="black"
+        d="M 366 266 L 274 264 L 264 278 L 348 308 Z"
+      />
+      <!-- Secondary lower-right vane notch cutting cleanly through the outer edge -->
+      <path
+        fill="black"
+        d="M 294 344 L 220 318 L 212 330 L 272 372 Z"
+      />
     </mask>
   </defs>
 
   <!-- Squircle app badge -->
   <g filter="url(#badgeShadow)">
-    <rect x="24" y="24" width="464" height="464" rx="112" ry="112" fill="url(#skyGrad)"/>
+    <rect x="24" y="24" width="464" height="464" rx="112" ry="112" fill="url(#bgGrad)"/>
   </g>
 
-  <!-- Sunset arcs & twilight stars -->
+  <!-- Soft atmospheric arcs & light motes -->
   <g clip-path="url(#badgeClip)">
-    <rect x="24" y="24" width="464" height="464" fill="url(#sunGlow)"/>
-    <circle cx="256" cy="456" r="320" fill="#D94E5A" fill-opacity="0.26"/>
-    <circle cx="256" cy="456" r="248" fill="#EA6D3B" fill-opacity="0.42"/>
-    <circle cx="256" cy="456" r="180" fill="#F7A744" fill-opacity="0.56"/>
-    <circle cx="256" cy="456" r="114" fill="#FFE082" fill-opacity="0.52"/>
+    <rect x="24" y="24" width="464" height="464" fill="url(#airGlow)"/>
+    <circle cx="420" cy="96" r="210" fill="#7CE4FF" fill-opacity="0.14"/>
+    <circle cx="96" cy="430" r="190" fill="#101A38" fill-opacity="0.28"/>
 
-    <!-- Subtle star sparkles -->
-    <circle cx="96" cy="96" r="4" fill="#FFFFFF" fill-opacity="0.7"/>
-    <circle cx="416" cy="112" r="3.5" fill="#FFFFFF" fill-opacity="0.6"/>
-    <circle cx="130" cy="154" r="2.5" fill="#C7D2FF" fill-opacity="0.55"/>
-    <path d="M402 78 L405 89 L416 92 L405 95 L402 106 L399 95 L388 92 L399 89 Z" fill="#FFFFFF" fill-opacity="0.85"/>
+    <!-- Subtle airy sparkle -->
+    <circle cx="112" cy="118" r="4" fill="#FFFFFF" fill-opacity="0.65"/>
+    <circle cx="394" cy="378" r="3.5" fill="#C9F5FF" fill-opacity="0.6"/>
+    <path d="M138 82 L141 91 L150 94 L141 97 L138 106 L135 97 L126 94 L135 91 Z" fill="#FFFFFF" fill-opacity="0.78"/>
   </g>
 
   <!-- Luminous glass rim -->
   <rect x="26" y="26" width="460" height="460" rx="110" ry="110" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
 
-  <!-- Foreground emblem with true negative-space cutouts -->
-  <g filter="url(#emblemShadow)">
+  <!-- Foreground Feather emblem -->
+  <g filter="url(#featherShadow)">
+    <!-- Plume body -->
     <path
-      fill="url(#emblemGrad)"
-      mask="url(#emblemCutouts)"
-      d="M 164 98
-         C 141 98 124 117 124 142
-         L 124 276
-         C 124 360 179 420 256 420
-         C 333 420 388 360 388 276
-         L 388 142
-         C 388 117 371 98 348 98
-         C 325 98 308 117 308 142
-         L 308 212
-         C 296 206 278 202 256 202
-         C 235 202 218 206 204 212
-         L 204 142
-         C 204 117 187 98 164 98 Z"
+      fill="url(#featherGrad)"
+      mask="url(#featherCutouts)"
+      d="M 398 108
+         C 350 104 282 126 226 174
+         C 178 214 148 272 144 334
+         C 143 346 152 356 164 358
+         C 226 362 288 334 332 282
+         C 378 228 402 162 398 108 Z"
+    />
+    <!-- Graceful tapered quill stem extending down-left -->
+    <path
+      fill="none"
+      stroke="url(#featherGrad)"
+      stroke-width="18"
+      stroke-linecap="round"
+      d="M 164 348 C 144 368 124 390 108 412"
     />
   </g>
 </svg>

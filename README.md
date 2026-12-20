@@ -1,6 +1,6 @@
-# F-Chat RS
+# Feather
 
-A fast, lightweight, native Rust F-Chat desktop client inspired by [Horizon](https://github.com/Fchat-Horizon/Horizon), built with `egui`/`eframe` and `tokio`.
+A lightweight, native Rust F-Chat desktop client inspired by [Horizon](https://github.com/Fchat-Horizon/Horizon), built with `egui`/`eframe` and `tokio` — zero Electron overhead.
 
 ## Features
 
@@ -28,10 +28,10 @@ cargo build --release
 ./install.sh
 ```
 
-Installs `fchat-rs` to `~/.local/bin/fchat-rs`, icons to `~/.local/share/icons/hicolor/`, and a desktop launcher entry to `~/.local/share/applications/fchat-rs.desktop`.
+Installs `feather` to `~/.local/bin/feather`, icons to `~/.local/share/icons/hicolor/`, and a desktop launcher entry to `~/.local/share/applications/feather.desktop`.
 
 ## Releases
 
 Pushing a tag such as `v0.1.0` automatically triggers the GitHub Actions Release workflow to build and publish:
-- **Linux**: `F-Chat-RS-<version>-x86_64.AppImage`
-- **Windows**: `F-Chat-RS-<version>-windows-x86_64.zip`
+- **Linux**: `Feather-<version>-x86_64.AppImage`
+- **Windows**: `Feather-<version>-windows-x86_64.zip`

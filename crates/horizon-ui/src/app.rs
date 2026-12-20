@@ -1070,7 +1070,7 @@ impl HorizonApp {
                                 self.modals.update_checker.modal_open = true;
                                 if self.general.desktop_notifications {
                                     let _ = notify_rust::Notification::new()
-                                        .summary("F-Chat RS Update Available")
+                                        .summary("Feather Update Available")
                                         .body(&format!(
                                             "{tag} is now available on GitHub! Click to view the changelog."
                                         ))
@@ -1412,14 +1412,14 @@ impl HorizonApp {
                     let tx = self.bg_tx.clone();
                     let ctx = ctx.clone();
                     let default_name = format!(
-                        "fchat-rs-backup-{}.zip",
+                        "feather-backup-{}.zip",
                         Local::now().format("%Y-%m-%d")
                     );
                     self.rt.spawn(async move {
                         if let Some(file) = rfd::AsyncFileDialog::new()
-                            .set_title("Save F-Chat RS Backup Archive (.zip)")
+                            .set_title("Save Feather Backup Archive (.zip)")
                             .set_file_name(&default_name)
-                            .add_filter("F-Chat RS Backup ZIP", &["zip"])
+                            .add_filter("Feather Backup ZIP", &["zip"])
                             .save_file()
                             .await
                         {
@@ -2037,7 +2037,7 @@ impl eframe::App for HorizonApp {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.label(
-                        RichText::new("✦ F-Chat RS")
+                        RichText::new("Feather")
                             .family(bold_font_family())
                             .color(palette.accent_hover),
                     );

@@ -66,7 +66,7 @@ pub fn dispatch_notification(evt: &NotificationEvent, general: &GeneralSettings)
             let _ = notify_rust::Notification::new()
                 .summary(&title)
                 .body(&body)
-                .appname("F-Chat RS")
+                .appname("Feather")
                 .show();
         });
     }
