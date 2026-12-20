@@ -322,6 +322,8 @@ pub struct CustomVisualiserPreset {
     pub name: String,
     pub height_cm: f64,
     pub image_path: PathBuf,
+    /// Optional public image URL used when copying `[url=...]Visualiser: <size>[/url]` BBCode.
+    pub source_url: Option<String>,
 }
 
 impl Default for CustomVisualiserPreset {
@@ -331,6 +333,7 @@ impl Default for CustomVisualiserPreset {
             name: String::new(),
             height_cm: 100.0,
             image_path: PathBuf::new(),
+            source_url: None,
         }
     }
 }

@@ -49,6 +49,7 @@ pub struct VisualiserPresetDraft {
     pub height_str: String,
     pub unit: PresetHeightUnit,
     pub picked_path: Option<PathBuf>,
+    pub source_url_input: String,
     pub status: Option<(String, bool)>,
 }
 
@@ -59,8 +60,49 @@ impl Default for VisualiserPresetDraft {
             height_str: "170".to_string(),
             unit: PresetHeightUnit::Cm,
             picked_path: None,
+            source_url_input: String::new(),
             status: None,
         }
+    }
+}
+
+/// Format a shareable `[url=...]Visualiser: <size>[/url]` BBCode tag for a custom preset.
+/// Returns `(bbcode, has_real_url)`.
+pub fn format_preset_bbcode(preset: &CustomVisualiserPreset) -> (String, bool) {
+    let size_lbl = if preset.height_cm >= 100.0 {
+        let m = (preset.height_cm / 100.0).floor() as u64;
+        let rem_cm = (preset.height_cm - (m as f64) * 100.0).round() as u64;
+        if rem_cm == 0 {
+            format!("{m}m")
+        } else if rem_cm >= 100 {
+            format!("{}m", m + 1)
+        } else {
+            format!("{m}m{rem_cm:02}cm")
+        }
+    } else {
+        format!("{:.1}cm", preset.height_cm)
+            .trim_end_matches(".0cm")
+            .to_string()
+            + if (preset.height_cm - preset.height_cm.round()).abs() < 0.05 {
+                "cm"
+            } else {
+                ""
+            }
+    };
+    let clean_size = if preset.height_cm < 100.0 && (preset.height_cm - preset.height_cm.round()).abs() < 0.05 {
+        format!("{}cm", preset.height_cm.round() as u64)
+    } else {
+        size_lbl
+    };
+    if let Some(url) = preset
+        .source_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        (format!("[url={url}]Visualiser: {clean_size}[/url]"), true)
+    } else {
+        (format!("[url=IMAGE_URL]Visualiser: {clean_size}[/url]"), false)
     }
 }
 
@@ -500,6 +542,16 @@ pub fn render_visualiser_settings_tab(
                 }
             });
 
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Share URL:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.source_url_input)
+                        .desired_width(260.0)
+                        .hint_text("Optional image URL for Copy BBCode (https://...)"),
+                );
+            });
+
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button("Choose PNG or SVG...").clicked() {
@@ -585,15 +637,25 @@ pub fn render_visualiser_settings_tab(
                         let height_cm = draft.unit.to_cm(parsed_h.unwrap()).max(0.1);
                         match import_preset_image(src) {
                             Ok((id, dest)) => {
+                                let source_url = {
+                                    let t = draft.source_url_input.trim();
+                                    if t.is_empty() {
+                                        None
+                                    } else {
+                                        Some(t.to_string())
+                                    }
+                                };
                                 general.custom_visualiser_presets.push(CustomVisualiserPreset {
                                     id,
                                     name: name.clone(),
                                     height_cm,
                                     image_path: dest,
+                                    source_url,
                                 });
                                 actions.push(ModalAction::SaveGeneralSettings);
                                 draft.name.clear();
                                 draft.picked_path = None;
+                                draft.source_url_input.clear();
                                 draft.status =
                                     Some((format!("Added preset \"{name}\"."), false));
                             }
@@ -716,6 +778,26 @@ pub fn render_visualiser_settings_tab(
                                 .clicked()
                             {
                                 remove_idx = Some(idx);
+                            }
+                            let (bb, has_url) = format_preset_bbcode(preset);
+                            let tip = if has_url {
+                                format!("Copy BBCode to share: {bb}")
+                            } else {
+                                format!("Copy BBCode template (replace IMAGE_URL): {bb}")
+                            };
+                            if ui.small_button("Copy BBCode").on_hover_text(tip).clicked() {
+                                ui.ctx().copy_text(bb);
+                                modals.vis_preset_draft.status = Some((
+                                    if has_url {
+                                        format!("Copied BBCode for \"{}\".", preset.name)
+                                    } else {
+                                        format!(
+                                            "Copied BBCode template for \"{}\" (replace IMAGE_URL).",
+                                            preset.name
+                                        )
+                                    },
+                                    false,
+                                ));
                             }
                         });
                     });

@@ -3,7 +3,6 @@
 //! scale markings so the user can visually compare any right-clicked measurement against
 //! common everyday objects, people, animals, and famous landmarks.
 
-use crate::fonts::bold_font_family;
 use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
 use crate::svg_silhouettes::{self, get_or_rasterize_silhouette, SvgSilhouetteDef};
 use crate::theme::ThemePalette;
@@ -11,10 +10,11 @@ use crate::visualize_presets::{
     copy_color_image_to_clipboard, crop_color_image, get_or_load_custom_preset_texture,
     save_downloaded_preset_bytes, spawn_remote_preset_fetch, DownloadedRemotePreset,
 };
+use crate::visualiser::sidebar::{render_visualiser_sidebar, CustomStageInput, NewInputDraft};
 use crate::visualiser::stage::{
     format_short_imperial, format_short_metric, paint_comparison_stage, StageItem,
 };
-use egui::{Color32, Rect, RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
+use egui::{Color32, Rect, RichText, Sense, TextureHandle, TextureOptions, Vec2};
 use fchat_storage::{CustomVisualiserPreset, GeneralSettings};
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
@@ -143,6 +143,9 @@ pub struct VisualizeState {
     pub save_preset_status: Option<(String, bool)>,
     pub selected_refs: HashSet<RefObjectKind>,
     pub selected_custom_refs: HashSet<String>,
+    /// Ad-hoc comparison inputs added via the collapsible "Add Input" sidebar menu.
+    pub custom_inputs: Vec<CustomStageInput>,
+    pub new_input_draft: NewInputDraft,
     pub pending_share_capture: bool,
     pub last_stage_rect: Option<Rect>,
     /// `(message, is_error, expiry_time_secs)`
@@ -165,6 +168,8 @@ impl Default for VisualizeState {
             save_preset_status: None,
             selected_refs: HashSet::new(),
             selected_custom_refs: HashSet::new(),
+            custom_inputs: Vec::new(),
+            new_input_draft: NewInputDraft::default(),
             pending_share_capture: false,
             last_stage_rect: None,
             share_status: None,
@@ -207,6 +212,7 @@ impl VisualizeState {
     pub fn apply_smart_defaults(&mut self) {
         self.selected_refs.clear();
         self.selected_custom_refs.clear();
+        self.custom_inputs.clear();
         self.custom_target_preset_id = None;
         let cm = self.target_cm;
         if cm < 42.0 {
@@ -456,189 +462,25 @@ pub fn show_visualize_modal(
         |ui| {
             let total_w = ui.available_width();
             let total_h = ui.available_height();
-            let sidebar_w = 225.0_f32.min(total_w * 0.29).max(185.0);
+            let sidebar_w = 248.0_f32.min(total_w * 0.30).max(205.0);
             let gap = 12.0_f32;
             let stage_w = (total_w - sidebar_w - gap).max(320.0);
 
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
 
-                // ─── LEFT CONTROLS SIDEBAR ─────────────────────────────────
-                ui.allocate_ui_with_layout(
-                    Vec2::new(sidebar_w, total_h),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        egui::Frame::new()
-                            .fill(palette.sidebar_bg)
-                            .stroke(Stroke::new(1.0_f32, palette.border))
-                            .corner_radius(8.0)
-                            .inner_margin(egui::Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.set_width(sidebar_w - 20.0);
-                                ui.set_min_height((total_h - 20.0).max(200.0));
-
-                                ScrollArea::vertical()
-                                    .id_salt("vis_controls_scroll")
-                                    .max_height((total_h - 20.0).max(200.0))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new("Your Measurement Shape")
-                                                .family(bold_font_family())
-                                                .color(palette.text_primary),
-                                        );
-                                        ui.add_space(4.0);
-                                        let selected_shape_label = if vis.use_remote_image
-                                            && vis.remote_image_url.is_some()
-                                        {
-                                            "Linked Image".to_string()
-                                        } else {
-                                            vis.custom_target_preset_id
-                                                .as_ref()
-                                                .and_then(|cid| {
-                                                    general
-                                                        .custom_visualiser_presets
-                                                        .iter()
-                                                        .find(|p| &p.id == cid)
-                                                        .map(|p| format!("Custom: {}", p.name))
-                                                })
-                                                .unwrap_or_else(|| {
-                                                    vis.target_shape.label().to_string()
-                                                })
-                                        };
-                                        egui::ComboBox::from_id_salt("vis_target_shape_cb")
-                                            .selected_text(selected_shape_label)
-                                            .width(ui.available_width())
-                                            .show_ui(ui, |ui| {
-                                                if vis.remote_image_url.is_some() {
-                                                    if ui
-                                                        .selectable_label(
-                                                            vis.use_remote_image,
-                                                            "Linked Image",
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        vis.use_remote_image = true;
-                                                        vis.custom_target_preset_id = None;
-                                                    }
-                                                    ui.separator();
-                                                }
-                                                for &sh in TargetShape::ALL {
-                                                    let is_sel = !vis.use_remote_image
-                                                        && vis.custom_target_preset_id.is_none()
-                                                        && vis.target_shape == sh;
-                                                    if ui.selectable_label(is_sel, sh.label()).clicked() {
-                                                        vis.target_shape = sh;
-                                                        vis.custom_target_preset_id = None;
-                                                        vis.use_remote_image = false;
-                                                    }
-                                                }
-                                                if !general.custom_visualiser_presets.is_empty() {
-                                                    ui.separator();
-                                                    for preset in &general.custom_visualiser_presets {
-                                                        let is_sel = !vis.use_remote_image
-                                                            && vis
-                                                                .custom_target_preset_id
-                                                                .as_deref()
-                                                                == Some(preset.id.as_str());
-                                                        let lbl = format!("Custom: {}", preset.name);
-                                                        if ui.selectable_label(is_sel, lbl).clicked() {
-                                                            vis.custom_target_preset_id =
-                                                                Some(preset.id.clone());
-                                                            vis.use_remote_image = false;
-                                                        }
-                                                    }
-                                                }
-                                            });
-
-                                        ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
-                                            if ui.small_button("Auto-Pick").clicked() {
-                                                vis.apply_smart_defaults();
-                                            }
-                                            if ui.small_button("Clear Refs").clicked() {
-                                                vis.selected_refs.clear();
-                                                vis.selected_custom_refs.clear();
-                                            }
-                                        });
-                                        ui.add_space(4.0);
-                                        if ui
-                                            .small_button("Manage Custom Presets...")
-                                            .on_hover_text("Add or edit custom PNG/SVG presets in Settings")
-                                            .clicked()
-                                        {
-                                            open_preset_settings = true;
-                                        }
-
-                                        // Custom Presets category (if user has added any)
-                                        if !general.custom_visualiser_presets.is_empty() {
-                                            ui.add_space(8.0);
-                                            ui.separator();
-                                            ui.add_space(4.0);
-                                            ui.label(
-                                                RichText::new("Custom Presets")
-                                                    .small()
-                                                    .family(bold_font_family())
-                                                    .color(palette.accent_hover),
-                                            );
-                                            ui.add_space(2.0);
-                                            for preset in &general.custom_visualiser_presets {
-                                                let mut checked =
-                                                    vis.selected_custom_refs.contains(&preset.id);
-                                                let lbl = format!(
-                                                    "{} ({})",
-                                                    preset.name,
-                                                    format_short_metric(preset.height_cm)
-                                                );
-                                                if ui
-                                                    .checkbox(&mut checked, RichText::new(lbl).small())
-                                                    .changed()
-                                                {
-                                                    if checked {
-                                                        vis.selected_custom_refs
-                                                            .insert(preset.id.clone());
-                                                    } else {
-                                                        vis.selected_custom_refs.remove(&preset.id);
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        let cats = [
-                                            (RefCategory::Small, "Small Objects"),
-                                            (RefCategory::PeopleAndEveryday, "People & Everyday"),
-                                            (RefCategory::Buildings, "Famous Buildings"),
-                                        ];
-                                        for (cat, cat_title) in cats {
-                                            ui.add_space(8.0);
-                                            ui.separator();
-                                            ui.add_space(4.0);
-                                            ui.label(
-                                                RichText::new(cat_title)
-                                                    .small()
-                                                    .family(bold_font_family())
-                                                    .color(palette.accent_hover),
-                                            );
-                                            ui.add_space(2.0);
-                                            for spec in REF_OBJECTS.iter().filter(|r| r.category == cat) {
-                                                let mut checked = vis.selected_refs.contains(&spec.kind);
-                                                let lbl = format!(
-                                                    "{} ({})",
-                                                    spec.name,
-                                                    format_short_metric(spec.height_cm)
-                                                );
-                                                if ui.checkbox(&mut checked, RichText::new(lbl).small()).changed() {
-                                                    if checked {
-                                                        vis.selected_refs.insert(spec.kind);
-                                                    } else {
-                                                        vis.selected_refs.remove(&spec.kind);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    });
-                            });
-                    },
-                );
+                // ─── LEFT COLLAPSIBLE CONTROLS SIDEBAR ─────────────────────
+                if render_visualiser_sidebar(
+                    ui,
+                    sidebar_w,
+                    total_h,
+                    now_secs,
+                    vis,
+                    general,
+                    palette,
+                ) {
+                    open_preset_settings = true;
+                }
 
                 // ─── RIGHT WHITE COMPARISON STAGE ──────────────────────────
                 ui.allocate_ui_with_layout(
@@ -716,6 +558,9 @@ pub fn show_visualize_modal(
                                                                     name: final_name.clone(),
                                                                     height_cm: vis.target_cm,
                                                                     image_path: dest,
+                                                                    source_url: vis
+                                                                        .remote_image_url
+                                                                        .clone(),
                                                                 });
                                                             actions.push(
                                                                 ModalAction::SaveGeneralSettings,
@@ -850,6 +695,39 @@ pub fn show_visualize_modal(
                                 texture,
                                 aspect,
                                 is_target: true,
+                            });
+                        }
+
+                        // 1b. User-created ad-hoc inputs from the "Add Input" sidebar category
+                        for inp in &vis.custom_inputs {
+                            let (texture, aspect) = inp
+                                .custom_preset_id
+                                .as_ref()
+                                .and_then(|cid| {
+                                    general
+                                        .custom_visualiser_presets
+                                        .iter()
+                                        .find(|p| &p.id == cid)
+                                })
+                                .and_then(|p| {
+                                    get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                })
+                                .unwrap_or_else(|| {
+                                    let def = target_shape_svg(inp.shape);
+                                    (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
+                                });
+                            stage_items.push(StageItem {
+                                title: inp.label.clone(),
+                                subtitle: format!(
+                                    "{} ({})",
+                                    format_short_metric(inp.height_cm),
+                                    format_short_imperial(inp.height_cm)
+                                ),
+                                top_cap: None,
+                                height_cm: inp.height_cm,
+                                texture,
+                                aspect,
+                                is_target: false,
                             });
                         }
 
