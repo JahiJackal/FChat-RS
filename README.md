@@ -39,3 +39,7 @@ Pushing a tag such as `v0.1.0` automatically triggers the GitHub Actions Release
 ## Contributing
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and PR guidelines, [ARCHITECTURE.md](ARCHITECTURE.md) for the crate & state architecture, and [AGENTS.md](AGENTS.md) for project conventions.
+
+## License
+
+Feather is licensed under the [GNU General Public License v3.0](LICENSE).
