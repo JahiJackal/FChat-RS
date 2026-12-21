@@ -35,3 +35,7 @@ Installs `feather` to `~/.local/bin/feather`, icons to `~/.local/share/icons/hic
 Pushing a tag such as `v0.1.0` automatically triggers the GitHub Actions Release workflow to build and publish:
 - **Linux**: `Feather-<version>-x86_64.AppImage`
 - **Windows**: `Feather-<version>-windows-x86_64.zip`
+
+## Contributing
+
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and PR guidelines, [ARCHITECTURE.md](ARCHITECTURE.md) for the crate & state architecture, and [AGENTS.md](AGENTS.md) for project conventions.
