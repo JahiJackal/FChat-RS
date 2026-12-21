@@ -1020,11 +1020,24 @@ impl HorizonApp {
                         Ok((data, our_chars)) => {
                             let low = target_name.to_lowercase();
                             let any_friend = !data.existing.is_empty();
+                            let mut updated_sources: Vec<String> = data
+                                .existing
+                                .iter()
+                                .map(|f| f.source.name.clone())
+                                .collect();
+                            updated_sources.sort_by_key(|s| s.to_lowercase());
+                            updated_sources.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
                             for tab in &mut self.tabs {
                                 if let TabMode::Connected(sess) = &mut tab.mode {
                                     let is_char_f = data.existing.iter().any(|f| {
                                         f.source.name.eq_ignore_ascii_case(&sess.own_character)
                                     });
+                                    if updated_sources.is_empty() {
+                                        sess.friend_sources.remove(&low);
+                                    } else {
+                                        sess.friend_sources
+                                            .insert(low.clone(), updated_sources.clone());
+                                    }
                                     if let Some(ch) = sess.characters.get_mut(&low) {
                                         ch.is_friend = any_friend;
                                         ch.is_character_friend = is_char_f;

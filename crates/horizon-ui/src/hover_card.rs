@@ -128,7 +128,9 @@ pub fn render_character_hover_card(
     let gender = ch.map(|c| c.effective_gender()).unwrap_or(Gender::None);
     let status = ch.map(|c| c.status).unwrap_or(Status::Offline);
     let status_text = ch.map(|c| c.status_text.as_str()).unwrap_or("");
+    let is_char_friend = ch.map(|c| c.is_character_friend).unwrap_or(false);
     let is_friend = ch.map(|c| c.is_friend || c.is_character_friend).unwrap_or(false);
+    let other_friends = sess.other_friend_characters(display_name);
     let is_bookmarked = ch.map(|c| c.is_bookmarked).unwrap_or(false);
     let is_chat_op = ch.map(|c| c.is_chat_op).unwrap_or(false);
     let memo_text = memos
@@ -214,13 +216,41 @@ pub fn render_character_hover_card(
                                 );
                             });
 
-                            if is_friend || is_bookmarked || is_chat_op {
+                            if is_friend || !other_friends.is_empty() || is_bookmarked || is_chat_op
+                            {
                                 ui.add_space(3.0);
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
-                                    if is_friend {
+                                    if is_char_friend {
                                         ui.label(
                                             RichText::new("★ Friend")
+                                                .small()
+                                                .color(palette.success),
+                                        );
+                                    } else if is_friend && other_friends.is_empty() {
+                                        ui.label(
+                                            RichText::new("★ Friend")
+                                                .small()
+                                                .color(palette.success),
+                                        );
+                                    }
+                                    if !other_friends.is_empty() {
+                                        let list = if other_friends.len() <= 3 {
+                                            other_friends.join(", ")
+                                        } else {
+                                            format!(
+                                                "{} (+{} more)",
+                                                other_friends[..3].join(", "),
+                                                other_friends.len() - 3
+                                            )
+                                        };
+                                        let lbl = if is_char_friend {
+                                            format!("(also Friend of {list})")
+                                        } else {
+                                            format!("★ Friend of {list}")
+                                        };
+                                        ui.label(
+                                            RichText::new(lbl)
                                                 .small()
                                                 .color(palette.success),
                                         );

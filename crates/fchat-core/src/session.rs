@@ -77,6 +77,9 @@ pub struct ChatSession {
     pub op_list: Vec<String>,
     pub friend_list: Vec<String>,
     pub character_friend_list: Vec<String>,
+    /// Cached mapping from `friend_name.to_lowercase()` -> sorted list of your own characters
+    /// that are friends with that person (populated from `WsEvent::FriendsLoaded` & friend modal).
+    pub friend_sources: HashMap<String, Vec<String>>,
     pub bookmark_list: Vec<String>,
     pub console: Conversation,
     pub private_convs: Vec<Conversation>,
@@ -138,6 +141,7 @@ impl ChatSession {
             op_list: Vec::new(),
             friend_list: Vec::new(),
             character_friend_list: Vec::new(),
+            friend_sources: HashMap::new(),
             bookmark_list: Vec::new(),
             console: Conversation::console(),
             private_convs: Vec::new(),
@@ -1212,12 +1216,17 @@ impl ChatSession {
             WsEvent::FriendsLoaded(pairs) => {
                 self.friend_list.clear();
                 self.character_friend_list.clear();
+                self.friend_sources.clear();
                 let mut friend_keys = HashSet::new();
                 let mut char_friend_keys = HashSet::new();
                 for p in pairs {
                     let dl = p.dest.to_lowercase();
                     if friend_keys.insert(dl.clone()) {
                         self.friend_list.push(p.dest.clone());
+                    }
+                    let sources = self.friend_sources.entry(dl.clone()).or_default();
+                    if !sources.iter().any(|s| s.eq_ignore_ascii_case(&p.source)) {
+                        sources.push(p.source.clone());
                     }
                     if p.source.eq_ignore_ascii_case(&self.own_character)
                         && char_friend_keys.insert(dl.clone())
@@ -1230,6 +1239,9 @@ impl ChatSession {
                     if is_char_friend {
                         ch.is_character_friend = true;
                     }
+                }
+                for sources in self.friend_sources.values_mut() {
+                    sources.sort_by_key(|s| s.to_lowercase());
                 }
             }
             WsEvent::BookmarksLoaded(bookmarks) => {
@@ -2260,6 +2272,19 @@ impl ChatSession {
 
     pub fn is_ignored(&self, name: &str) -> bool {
         self.ignore_list.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    /// Return the names of your *other* characters (excluding the currently logged-in character)
+    /// who are friends with `target_name`.
+    pub fn other_friend_characters(&self, target_name: &str) -> Vec<&str> {
+        let Some(sources) = self.friend_sources.get(&target_name.to_lowercase()) else {
+            return Vec::new();
+        };
+        sources
+            .iter()
+            .filter(|s| !s.eq_ignore_ascii_case(&self.own_character))
+            .map(String::as_str)
+            .collect()
     }
 }
 
