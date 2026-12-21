@@ -7,9 +7,10 @@ use crate::svg_silhouettes::rasterize_svg_document;
 use crate::theme::ThemePalette;
 use egui::{Color32, ColorImage, Pos2, Rect, RichText, Stroke, TextureHandle, TextureOptions, Vec2};
 use fchat_storage::{default_data_dir, CustomVisualiserPreset, GeneralSettings};
-use image::{DynamicImage, ImageFormat, RgbaImage};
+use image::{DynamicImage, RgbaImage};
 use std::borrow::Cow;
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -438,7 +439,7 @@ fn encode_rgba_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "Invalid RGBA buffer size".to_string())?;
     let mut out = Cursor::new(Vec::new());
     DynamicImage::ImageRgba8(buf)
-        .write_to(&mut out, ImageFormat::Png)
+        .write_to(&mut out, image::ImageFormat::Png)
         .map_err(|e| format!("PNG encode failed: {e}"))?;
     Ok(out.into_inner())
 }
