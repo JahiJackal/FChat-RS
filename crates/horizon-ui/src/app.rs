@@ -194,6 +194,8 @@ pub struct HorizonApp {
     log_store: LogStore,
     general: GeneralSettings,
     ad_coordinator: GlobalAdCoordinator,
+    /// Shared per-host server state (`characters` & `user_ads`) reused across all character tabs.
+    shared_servers: HashMap<String, fchat_core::SharedServerState>,
     images: ImageCache,
     uploader: ImageUploadManager,
 
@@ -320,6 +322,7 @@ impl HorizonApp {
             log_store,
             general,
             ad_coordinator: GlobalAdCoordinator::new(),
+            shared_servers: HashMap::new(),
             images,
             uploader: ImageUploadManager::new(),
             tabs: vec![initial_tab],
@@ -515,6 +518,12 @@ impl HorizonApp {
             _ => return,
         };
         let own_char = char_name.clone();
+        let host_key = host.trim().to_lowercase();
+        let shared = self
+            .shared_servers
+            .entry(host_key)
+            .or_insert_with(fchat_core::SharedServerState::new)
+            .clone();
         let mut session = ChatSession::new(
             account,
             password,
@@ -523,6 +532,7 @@ impl HorizonApp {
             self.log_store.clone(),
             self.settings_store.clone(),
             self.ad_coordinator.clone(),
+            shared,
         );
         session.connect(self.rt.handle(), self.api.clone());
         if let Some(counts) = self.last_site_counts {
@@ -1038,22 +1048,10 @@ impl HorizonApp {
                                         sess.friend_sources
                                             .insert(low.clone(), updated_sources.clone());
                                     }
-                                    if let Some(ch) = sess.characters.get_mut(&low) {
+                                    if let Some(ch) = sess.characters_write().get_mut(&low) {
                                         ch.is_friend = any_friend;
-                                        ch.is_character_friend = is_char_f;
                                     }
-                                    if is_char_f {
-                                        if !sess
-                                            .character_friend_list
-                                            .iter()
-                                            .any(|f| f.eq_ignore_ascii_case(&target_name))
-                                        {
-                                            sess.character_friend_list.push(target_name.clone());
-                                        }
-                                    } else {
-                                        sess.character_friend_list
-                                            .retain(|f| !f.eq_ignore_ascii_case(&target_name));
-                                    }
+                                    sess.set_character_friend(&target_name, is_char_f);
                                 }
                             }
                             if self.modals.friend_modal.target_id == target_id {
@@ -2923,10 +2921,11 @@ fn render_chat_view(
                 let mut close_key: Option<String> = None;
                 let mut toggle_pin_pm: Option<String> = None;
 
+                let chars_pm = sess.characters_read();
                 for pm in &sess.private_convs {
                     let is_sel = sess.selected_key == pm.key;
                     let partner = pm.partner.as_deref().unwrap_or(&pm.name);
-                    let ch_opt = sess.get_character(partner);
+                    let ch_opt = chars_pm.get(&partner.to_lowercase());
                     let is_pinned = sess
                         .char_settings
                         .pinned_private
@@ -2958,6 +2957,7 @@ fn render_chat_view(
                         PmRowEvent::None => {}
                     }
                 }
+                drop(chars_pm);
 
                 ui.add_space(8.0);
                 // Channels Header
@@ -3290,7 +3290,8 @@ fn render_chat_view(
                         let Some(cid) = active_chan_id.as_deref() else { return };
                         let Some(chan) = sess.channels.get(&cid.to_lowercase()) else { return };
 
-                        let mut names = chan.sorted_member_names(&sess.characters);
+                        let chars = sess.characters_read();
+                        let mut names = chan.sorted_member_names(&chars);
                         let total = names.len();
 
                         // Apply name/status/gender filters
@@ -3299,7 +3300,7 @@ fn render_chat_view(
                             if !flt.is_empty() && !n.to_lowercase().contains(&flt) {
                                 return false;
                             }
-                            if let Some(c) = sess.get_character(n) {
+                            if let Some(c) = chars.get(&n.to_lowercase()) {
                                 if !member_filter_statuses.is_empty() && !member_filter_statuses.contains(&c.status) {
                                     return false;
                                 }
@@ -3315,15 +3316,15 @@ fn render_chat_view(
                             MemberSortMode::Normal => {}
                             MemberSortMode::Status => {
                                 names.sort_by(|a, b| {
-                                    let sa = sess.get_character(a).map(|c| c.status.sort_rank()).unwrap_or(9);
-                                    let sb = sess.get_character(b).map(|c| c.status.sort_rank()).unwrap_or(9);
+                                    let sa = chars.get(&a.to_lowercase()).map(|c| c.status.sort_rank()).unwrap_or(9);
+                                    let sb = chars.get(&b.to_lowercase()).map(|c| c.status.sort_rank()).unwrap_or(9);
                                     sa.cmp(&sb).then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
                                 });
                             }
                             MemberSortMode::Gender => {
                                 names.sort_by(|a, b| {
-                                    let ga = sess.get_character(a).map(|c| c.effective_gender().sort_rank()).unwrap_or(9);
-                                    let gb = sess.get_character(b).map(|c| c.effective_gender().sort_rank()).unwrap_or(9);
+                                    let ga = chars.get(&a.to_lowercase()).map(|c| c.effective_gender().sort_rank()).unwrap_or(9);
+                                    let gb = chars.get(&b.to_lowercase()).map(|c| c.effective_gender().sort_rank()).unwrap_or(9);
                                     ga.cmp(&gb).then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
                                 });
                             }
@@ -3339,11 +3340,7 @@ fn render_chat_view(
                         let mut left_clicked_member: Option<String> = None;
                         let mut right_clicked_member: Option<String> = None;
                         let (char_friend_names, other_member_names): (Vec<&String>, Vec<&String>) =
-                            names.iter().partition(|n| {
-                                sess.get_character(n)
-                                    .map(|c| c.is_character_friend)
-                                    .unwrap_or(false)
-                            });
+                            names.iter().partition(|n| sess.is_character_friend(n));
 
                         ScrollArea::vertical()
                             .id_salt(("right_members_scroll", cid))
@@ -3363,7 +3360,7 @@ fn render_chat_view(
                                     ui.add_space(3.0);
                                     for name in &char_friend_names {
                                         let rank = chan.member_rank(name);
-                                        if let Some(c) = sess.get_character(name) {
+                                        if let Some(c) = chars.get(&name.to_lowercase()) {
                                             let resp = render_featured_friend_card(
                                                 ui,
                                                 c,
@@ -3396,7 +3393,7 @@ fn render_chat_view(
                                 }
                                 for name in &other_member_names {
                                     let rank = chan.member_rank(name);
-                                    let resp = if let Some(c) = sess.get_character(name) {
+                                    let resp = if let Some(c) = chars.get(&name.to_lowercase()) {
                                         render_user_list_row(
                                             ui,
                                             c,
@@ -3504,13 +3501,14 @@ fn render_chat_view(
                                     .show(ui, |ui| {
                                     let parser = BBCodeParser::standard();
                                     let nodes = parser.parse(&prof.description);
+                                    let chars = sess.characters_read();
                                     let mut rctx = BBCodeRenderCtx {
                                         palette,
                                         colorblind: general.colorblind_mode,
                                         show_gender_markers: general.show_gender_markers,
                                         animated_eicons: general.animated_eicons,
                                         base_font_size: general.font_size * 0.9,
-                                        characters: &sess.characters,
+                                        characters: &chars,
                                         images,
                                         revealed_spoilers,
                                         scope_id: &format!("sideprof:{partner}"),
@@ -3609,8 +3607,9 @@ fn render_chat_view(
                                     ui.vertical(|ui| {
                                         ui.set_width(ui.available_width());
                                         ui.horizontal(|ui| {
-                                            let gender = sess.get_character(partner).map(|c| c.effective_gender()).unwrap_or(Gender::None);
-                                            let st = sess.get_character(partner).map(|c| c.status).unwrap_or(Status::Offline);
+                                            let (gender, st) = sess
+                                                .with_character(partner, |c| (c.effective_gender(), c.status))
+                                                .unwrap_or((Gender::None, Status::Offline));
                                             ui.colored_label(palette.status_color(st), status_glyph(st));
                                             let name_resp = ui
                                                 .link(RichText::new(partner).heading().color(palette.character_name_color(
@@ -3633,7 +3632,7 @@ fn render_chat_view(
                                                 .get(&conv_key)
                                                 .map(|s| s.muted)
                                                 .unwrap_or(false);
-                                            let ad_count = sess.ads_by_character(partner).len();
+                                            let ad_count = sess.ad_count_by_character(partner);
                                             let shared_count = sess.shared_channels_with(partner).len();
                                             let memo_text = memos
                                                 .get(&partner.to_lowercase())
@@ -3760,19 +3759,20 @@ fn render_chat_view(
                                         });
 
                                         // Custom status directly below the name (full width, BBCode + hover preview)
-                                        let status_info = sess.get_character(partner).map(|c| (c.status, c.status_text.clone()));
+                                        let status_info = sess.with_character(partner, |c| (c.status, c.status_text.clone()));
                                         if let Some((st, status_txt)) = status_info {
                                             if !status_txt.is_empty() {
                                                 let st_parser = BBCodeParser::chat()
                                                     .with_disallowed(general.disallowed_tags.clone());
                                                 let st_nodes = st_parser.parse(&status_txt);
+                                                let chars = sess.characters_read();
                                                 let mut rctx = BBCodeRenderCtx {
                                                     palette,
                                                     colorblind: general.colorblind_mode,
                                                     show_gender_markers: general.show_gender_markers,
                                                     animated_eicons: general.animated_eicons,
                                                     base_font_size: (general.font_size * 0.88).max(11.0),
-                                                    characters: &sess.characters,
+                                                    characters: &chars,
                                                     images,
                                                     revealed_spoilers,
                                                     scope_id: &format!("pmstat:{partner}"),
@@ -3987,13 +3987,14 @@ fn render_chat_view(
                                     let parser = BBCodeParser::chat()
                                         .with_disallowed(general.disallowed_tags.clone());
                                     let nodes = parser.parse(&desc);
+                                    let chars = sess.characters_read();
                                     let mut rctx = BBCodeRenderCtx {
                                         palette,
                                         colorblind: general.colorblind_mode,
                                         show_gender_markers: general.show_gender_markers,
                                         animated_eicons: general.animated_eicons,
                                         base_font_size: general.font_size * 0.92,
-                                        characters: &sess.characters,
+                                        characters: &chars,
                                         images,
                                         revealed_spoilers,
                                         scope_id: &format!("desc:{cid}"),
@@ -4842,13 +4843,14 @@ fn render_chat_view(
                     .show(ui, |ui| {
                         ScrollArea::vertical().max_height(52.0).show(ui, |ui| {
                             let nodes = parser.parse(&preview_text);
+                            let chars = sess.characters_read();
                             let mut rctx = BBCodeRenderCtx {
                                 palette,
                                 colorblind: general.colorblind_mode,
                                 show_gender_markers: general.show_gender_markers,
                                 animated_eicons: general.animated_eicons,
                                 base_font_size: general.font_size,
-                                characters: &sess.characters,
+                                characters: &chars,
                                 images,
                                 revealed_spoilers,
                                 scope_id: "bbcode_preview",
@@ -5366,13 +5368,19 @@ fn render_chat_message_group(
         egui::Margin::symmetric(8, 4)
     };
 
+    let chars = sess.characters_read();
     let allow_dm_embeds = is_dm
         && sess
             .active_conversation()
             .partner
             .as_deref()
-            .and_then(|p| sess.get_character(p))
-            .map(|c| c.is_friend || c.is_character_friend || c.is_bookmarked)
+            .map(|p| {
+                sess.is_character_friend(p)
+                    || chars
+                        .get(&p.to_lowercase())
+                        .map(|c| c.is_friend || c.is_bookmarked)
+                        .unwrap_or(false)
+            })
             .unwrap_or(false);
 
     let sender_color = if let Some(cc) = images.effective_name_color_override(&first.sender) {
@@ -5383,7 +5391,8 @@ fn render_chat_message_group(
             general.show_horizon_name_colors,
         )
     } else {
-        sess.get_character(&first.sender)
+        chars
+            .get(&first.sender.to_lowercase())
             .map(|c| palette.gender_color(c.effective_gender(), general.colorblind_mode))
             .unwrap_or(palette.text_primary)
     };
@@ -5435,7 +5444,7 @@ fn render_chat_message_group(
                                         show_gender_markers: general.show_gender_markers,
                                         animated_eicons: general.animated_eicons,
                                         base_font_size: general.font_size * 0.92,
-                                        characters: &sess.characters,
+                                        characters: &chars,
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
@@ -5455,7 +5464,7 @@ fn render_chat_message_group(
                                         show_gender_markers: general.show_gender_markers,
                                         animated_eicons: general.animated_eicons,
                                         base_font_size: general.font_size,
-                                        characters: &sess.characters,
+                                        characters: &chars,
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
@@ -5517,7 +5526,7 @@ fn render_chat_message_group(
                                         show_gender_markers: general.show_gender_markers,
                                         animated_eicons: general.animated_eicons,
                                         base_font_size: general.font_size,
-                                        characters: &sess.characters,
+                                        characters: &chars,
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,
@@ -5576,7 +5585,7 @@ fn render_chat_message_group(
                                 show_gender_markers: general.show_gender_markers,
                                 animated_eicons: general.animated_eicons,
                                 base_font_size: general.font_size * 0.9,
-                                characters: &sess.characters,
+                                characters: &chars,
                                 images,
                                 revealed_spoilers,
                                 scope_id: &scope,
@@ -5712,7 +5721,7 @@ fn render_chat_message_group(
                                         show_gender_markers: general.show_gender_markers,
                                         animated_eicons: general.animated_eicons,
                                         base_font_size: general.font_size,
-                                        characters: &sess.characters,
+                                        characters: &chars,
                                         images,
                                         revealed_spoilers,
                                         scope_id: &scope,

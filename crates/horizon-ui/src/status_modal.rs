@@ -546,13 +546,14 @@ pub fn show_status_switcher(
                         );
                         ui.add_space(2.0);
                         let nodes = bb_parser.parse(&modals.status_msg_draft);
+                        let chars = sess.characters_read();
                         let mut rctx = BBCodeRenderCtx {
                             palette,
                             colorblind: general.colorblind_mode,
                             show_gender_markers: general.show_gender_markers,
                             animated_eicons: general.animated_eicons,
                             base_font_size: (general.font_size * 0.94).max(12.0),
-                            characters: &sess.characters,
+                            characters: &chars,
                             images,
                             revealed_spoilers,
                             scope_id: "status_draft_preview",
@@ -824,13 +825,14 @@ fn render_status_history_card(
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| {
                         let nodes = bb_parser.parse(entry);
+                        let chars = sess.characters_read();
                         let mut rctx = BBCodeRenderCtx {
                             palette,
                             colorblind: general.colorblind_mode,
                             show_gender_markers: general.show_gender_markers,
                             animated_eicons: general.animated_eicons,
                             base_font_size: (general.font_size * 0.92).max(11.5),
-                            characters: &sess.characters,
+                            characters: &chars,
                             images,
                             revealed_spoilers,
                             scope_id,

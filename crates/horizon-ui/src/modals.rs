@@ -872,8 +872,7 @@ fn show_profile_viewer(
                         ui.add_space(4.0);
                         let header_gender = session
                             .as_deref()
-                            .and_then(|s| s.get_character(&target))
-                            .map(|c| c.effective_gender())
+                            .and_then(|s| s.with_character(&target, |c| c.effective_gender()))
                             .unwrap_or(Gender::None);
                         let header_name_col = if let Some(cc) =
                             images.effective_name_color_override(&target)
@@ -971,7 +970,7 @@ fn show_profile_viewer(
 
                                         let online_char = session
                                             .as_deref()
-                                            .and_then(|s| s.get_character(&prof.name));
+                                            .and_then(|s| s.get_character_cloned(&prof.name));
                                         let char_status = online_char
                                             .map(|c| c.status)
                                             .unwrap_or(Status::Offline);
@@ -1210,12 +1209,13 @@ fn show_profile_viewer(
                                                 } else {
                                                     session
                                                         .as_deref()
-                                                        .and_then(|s| s.get_character(alt))
-                                                        .map(|c| {
-                                                            palette.gender_color(
-                                                                c.effective_gender(),
-                                                                general.colorblind_mode,
-                                                            )
+                                                        .and_then(|s| {
+                                                            s.with_character(alt, |c| {
+                                                                palette.gender_color(
+                                                                    c.effective_gender(),
+                                                                    general.colorblind_mode,
+                                                                )
+                                                            })
                                                         })
                                                         .unwrap_or(palette.text_primary)
                                                 };
@@ -1309,12 +1309,10 @@ fn show_profile_viewer(
                                                     .eq_ignore_ascii_case(&sess.own_character)
                                                 && prof.id > 0
                                             {
-                                                let is_any_friend = sess
-                                                    .get_character(&target)
-                                                    .map(|c| {
-                                                        c.is_friend || c.is_character_friend
-                                                    })
-                                                    .unwrap_or(false)
+                                                let is_any_friend = sess.is_character_friend(&target)
+                                                    || sess
+                                                        .with_character(&target, |c| c.is_friend)
+                                                        .unwrap_or(false)
                                                     || (modals.friend_modal.target_id == prof.id
                                                         && !modals
                                                             .friend_modal
@@ -1352,8 +1350,7 @@ fn show_profile_viewer(
                                             }
 
                                             let is_bm = sess
-                                                .get_character(&target)
-                                                .map(|c| c.is_bookmarked)
+                                                .with_character(&target, |c| c.is_bookmarked)
                                                 .unwrap_or(false);
                                             if ui
                                                 .button(if is_bm {
@@ -1385,7 +1382,8 @@ fn show_profile_viewer(
                     let parser = BBCodeParser::standard();
                     let nodes = parser.parse(&prof.description);
                     let empty_chars = HashMap::new();
-                    let chars_ref = session.as_deref().map(|s| &s.characters).unwrap_or(&empty_chars);
+                    let chars_guard = session.as_deref().map(|s| s.characters_read());
+                    let chars_ref = chars_guard.as_deref().unwrap_or(&empty_chars);
                     let mut rctx = BBCodeRenderCtx {
                         palette,
                         colorblind: general.colorblind_mode,
@@ -1420,8 +1418,9 @@ fn show_profile_viewer(
                             } => {
                                 let prof_gender = session
                                     .as_deref()
-                                    .and_then(|s| s.get_character(&prof.name))
-                                    .map(|c| c.effective_gender())
+                                    .and_then(|s| {
+                                        s.with_character(&prof.name, |c| c.effective_gender())
+                                    })
                                     .unwrap_or(Gender::None);
                                 let preferred_shape = crate::visualize_modal::infer_profile_shape(
                                     None,
@@ -1654,8 +1653,11 @@ fn show_profile_viewer(
                                                 {
                                                     let prof_gender = session
                                                         .as_deref()
-                                                        .and_then(|s| s.get_character(&prof.name))
-                                                        .map(|c| c.effective_gender())
+                                                        .and_then(|s| {
+                                                            s.with_character(&prof.name, |c| {
+                                                                c.effective_gender()
+                                                            })
+                                                        })
                                                         .unwrap_or(Gender::None);
                                                     let preferred_shape =
                                                         crate::visualize_modal::infer_profile_shape(
@@ -2074,7 +2076,8 @@ fn show_quick_jump(
                 }
             }
             // Online friends & bookmarks not yet open
-            for ch in sess.characters.values() {
+            let chars = sess.characters_read();
+            for ch in chars.values() {
                 if (ch.is_friend || ch.is_bookmarked) && ch.status != Status::Offline {
                     if q.is_empty() || ch.name.to_lowercase().contains(&q) {
                         let low = ch.name.to_lowercase();
@@ -2084,6 +2087,7 @@ fn show_quick_jump(
                     }
                 }
             }
+            drop(chars);
             candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase())));
             candidates.truncate(12);
 
@@ -2353,7 +2357,7 @@ fn show_user_menu(
     actions: &mut Vec<ModalAction>,
 ) {
     let target = modals.user_menu_target.clone();
-    let ch = sess.get_character(&target).cloned();
+    let ch = sess.get_character_cloned(&target);
     let active_chan = if sess.active_conversation().kind == ConversationKind::Channel {
         sess.active_conversation().channel_id.clone()
     } else {
@@ -2434,13 +2438,14 @@ fn show_user_menu(
                             ScrollArea::vertical().max_height(56.0).show(ui, |ui| {
                                 let parser = BBCodeParser::chat();
                                 let nodes = parser.parse(&c.status_text);
+                                let chars = sess.characters_read();
                                 let mut rctx = BBCodeRenderCtx {
                                     palette,
                                     colorblind: general.colorblind_mode,
                                     show_gender_markers: general.show_gender_markers,
                                     animated_eicons: general.animated_eicons,
                                     base_font_size: general.font_size * 0.88,
-                                    characters: &sess.characters,
+                                    characters: &chars,
                                     images,
                                     revealed_spoilers,
                                     scope_id: &format!("umenu:{target}"),
@@ -2988,7 +2993,7 @@ fn show_user_ads(
     actions: &mut Vec<ModalAction>,
 ) {
     let target = modals.user_ads_target.clone();
-    let ads = sess.ads_by_character(&target).to_vec();
+    let ads = sess.ads_by_character(&target);
     let mut jump_to_chan: Option<String> = None;
     let mut open = true;
 
@@ -3055,13 +3060,14 @@ fn show_user_ads(
                                 ui.add_space(4.0);
                                 let nodes = parser.parse(&ad.text);
                                 let scope = format!("uad:{target}:{idx}");
+                                let chars = sess.characters_read();
                                 let mut rctx = BBCodeRenderCtx {
                                     palette,
                                     colorblind: general.colorblind_mode,
                                     show_gender_markers: general.show_gender_markers,
                                     animated_eicons: general.animated_eicons,
                                     base_font_size: general.font_size,
-                                    characters: &sess.characters,
+                                    characters: &chars,
                                     images,
                                     revealed_spoilers,
                                     scope_id: &scope,
@@ -3336,8 +3342,9 @@ fn show_recent_conversations(
                                     .color(palette.text_muted),
                             );
                         } else {
+                            let chars = sess.characters_read();
                             for name in filtered {
-                                let ch_opt = sess.get_character(name);
+                                let ch_opt = chars.get(&name.to_lowercase());
                                 let st = ch_opt.map(|c| c.status).unwrap_or(Status::Offline);
                                 let name_col = if let Some(cc) =
                                     images.effective_name_color_override(name)

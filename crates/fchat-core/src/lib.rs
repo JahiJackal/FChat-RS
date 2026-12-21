@@ -2,11 +2,13 @@ pub mod ads;
 pub mod commands;
 pub mod conversation;
 pub mod session;
+pub mod shared_state;
 
 pub use ads::*;
 pub use commands::*;
 pub use conversation::*;
 pub use session::*;
+pub use shared_state::*;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

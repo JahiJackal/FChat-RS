@@ -214,7 +214,8 @@ pub fn render_guestbook_tab(
 
     let parser = BBCodeParser::standard();
     let empty_chars = HashMap::new();
-    let chars_ref = session.map(|s| &s.characters).unwrap_or(&empty_chars);
+    let chars_guard = session.map(|s| s.characters_read());
+    let chars_ref = chars_guard.as_deref().unwrap_or(&empty_chars);
 
     for post in &gb.posts {
         let poster_name = if post.character.name.is_empty() {

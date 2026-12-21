@@ -198,7 +198,8 @@ pub fn show_log_viewer_modal(
             let parser = BBCodeParser::chat().with_disallowed(general.disallowed_tags.clone());
             let today = Local::now().date_naive();
             let empty_chars = HashMap::new();
-            let chars_ref = session.map(|s| &s.characters).unwrap_or(&empty_chars);
+            let chars_guard = session.map(|s| s.characters_read());
+            let chars_ref = chars_guard.as_deref().unwrap_or(&empty_chars);
 
             let scroll_reserve = ui.spacing().scroll.bar_width
                 + ui.spacing().scroll.bar_inner_margin

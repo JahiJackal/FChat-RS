@@ -23,27 +23,29 @@ pub fn render_online_friends_tab(
         .id_salt("right_friends_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let mut online_char_friends: Vec<&Character> = sess
-                .characters
+            let chars = sess.characters_read();
+            let mut online_char_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| c.is_character_friend && c.status != Status::Offline)
+                .filter(|c| sess.is_character_friend(&c.name) && c.status != Status::Offline)
                 .collect();
             online_char_friends.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
-            let mut online_friends: Vec<&Character> = sess
-                .characters
+            let mut online_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| c.is_friend && !c.is_character_friend && c.status != Status::Offline)
+                .filter(|c| {
+                    c.is_friend
+                        && !sess.is_character_friend(&c.name)
+                        && c.status != Status::Offline
+                })
                 .collect();
             online_friends.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
-            let mut online_bookmarks: Vec<&Character> = sess
-                .characters
+            let mut online_bookmarks: Vec<&Character> = chars
                 .values()
                 .filter(|c| {
                     c.is_bookmarked
                         && !c.is_friend
-                        && !c.is_character_friend
+                        && !sess.is_character_friend(&c.name)
                         && c.status != Status::Offline
                 })
                 .collect();
@@ -83,24 +85,24 @@ pub fn render_all_friends_tab(
                     .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             };
 
-            let mut char_friends: Vec<&Character> = sess
-                .characters
+            let chars = sess.characters_read();
+            let mut char_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| c.is_character_friend)
+                .filter(|c| sess.is_character_friend(&c.name))
                 .collect();
             char_friends.sort_by(online_then_alpha);
 
-            let mut other_friends: Vec<&Character> = sess
-                .characters
+            let mut other_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| c.is_friend && !c.is_character_friend)
+                .filter(|c| c.is_friend && !sess.is_character_friend(&c.name))
                 .collect();
             other_friends.sort_by(online_then_alpha);
 
-            let mut bookmarks: Vec<&Character> = sess
-                .characters
+            let mut bookmarks: Vec<&Character> = chars
                 .values()
-                .filter(|c| c.is_bookmarked && !c.is_friend && !c.is_character_friend)
+                .filter(|c| {
+                    c.is_bookmarked && !c.is_friend && !sess.is_character_friend(&c.name)
+                })
                 .collect();
             bookmarks.sort_by(online_then_alpha);
 

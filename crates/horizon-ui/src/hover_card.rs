@@ -247,13 +247,14 @@ pub fn render_character_hover_card(
     images: &mut ImageCache,
     _revealed_spoilers: &mut HashSet<String>,
 ) {
-    let ch = sess.get_character(name);
+    let chars_guard = sess.characters_read();
+    let ch = chars_guard.get(&name.to_lowercase());
     let display_name = ch.map(|c| c.name.as_str()).unwrap_or(name);
     let gender = ch.map(|c| c.effective_gender()).unwrap_or(Gender::None);
     let status = ch.map(|c| c.status).unwrap_or(Status::Offline);
     let status_text = ch.map(|c| c.status_text.as_str()).unwrap_or("");
-    let is_char_friend = ch.map(|c| c.is_character_friend).unwrap_or(false);
-    let is_friend = ch.map(|c| c.is_friend || c.is_character_friend).unwrap_or(false);
+    let is_char_friend = sess.is_character_friend(display_name);
+    let is_friend = is_char_friend || ch.map(|c| c.is_friend).unwrap_or(false);
     let other_friends = sess.other_friend_characters(display_name);
     let is_bookmarked = ch.map(|c| c.is_bookmarked).unwrap_or(false);
     let is_chat_op = ch.map(|c| c.is_chat_op).unwrap_or(false);

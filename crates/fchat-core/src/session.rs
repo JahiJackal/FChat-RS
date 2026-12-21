@@ -6,7 +6,7 @@ use crate::conversation::{
     channel_conv_key, matches_highlight_words, ChatMessage, Conversation, ConversationKind,
     SfcMeta, UnreadState, CONSOLE_KEY,
 };
-use crate::{GlobalAdCoordinator, NotificationEvent, SoundId};
+use crate::{GlobalAdCoordinator, NotificationEvent, SharedServerState, SoundId};
 use fchat_bbcode::{format_eicon_message, strip_bbcode_for_notification};
 use fchat_protocol::{
     ApiClient, Channel, ChannelMember, ChannelMode, ChannelRank, Character, ClientCommand,
@@ -69,7 +69,8 @@ pub struct ChatSession {
     pub status: ConnectionStatus,
     pub vars: ServerVars,
     pub online_count: u64,
-    pub characters: HashMap<String, Character>,
+    /// Cross-tab shared online character table and bounded `user_ads` cache.
+    pub shared: SharedServerState,
     pub channels: HashMap<String, Channel>,
     pub official_channels: Vec<PublicChannelInfo>,
     pub open_rooms: Vec<OpenRoomInfo>,
@@ -77,6 +78,8 @@ pub struct ChatSession {
     pub op_list: Vec<String>,
     pub friend_list: Vec<String>,
     pub character_friend_list: Vec<String>,
+    /// Lowercase mirror of `character_friend_list` for O(1) per-character friend checks.
+    pub character_friends_set: HashSet<String>,
     /// Cached mapping from `friend_name.to_lowercase()` -> sorted list of your own characters
     /// that are friends with that person (populated from `WsEvent::FriendsLoaded` & friend modal).
     pub friend_sources: HashMap<String, Vec<String>>,
@@ -98,8 +101,6 @@ pub struct ChatSession {
     pub own_status: Status,
     pub own_status_msg: String,
     pub pre_idle_status: Option<Status>,
-    /// Recent RP ads posted by each character (keyed by lowercase character name, newest first).
-    pub user_ads: HashMap<String, Vec<UserAdEntry>>,
 
     next_msg_id: u64,
     last_post_at: Option<Instant>,
@@ -123,6 +124,7 @@ impl ChatSession {
         log_store: LogStore,
         settings_store: SettingsStore,
         ad_coordinator: GlobalAdCoordinator,
+        shared: SharedServerState,
     ) -> Self {
         let char_settings = settings_store.load_character(&own_character);
         let mut session = Self {
@@ -133,7 +135,7 @@ impl ChatSession {
             status: ConnectionStatus::Disconnected,
             vars: ServerVars::default(),
             online_count: 0,
-            characters: HashMap::new(),
+            shared,
             channels: HashMap::new(),
             official_channels: Vec::new(),
             open_rooms: Vec::new(),
@@ -141,6 +143,7 @@ impl ChatSession {
             op_list: Vec::new(),
             friend_list: Vec::new(),
             character_friend_list: Vec::new(),
+            character_friends_set: HashSet::new(),
             friend_sources: HashMap::new(),
             bookmark_list: Vec::new(),
             console: Conversation::console(),
@@ -160,7 +163,6 @@ impl ChatSession {
             own_status: Status::Online,
             own_status_msg: String::new(),
             pre_idle_status: None,
-            user_ads: HashMap::new(),
             next_msg_id: 1,
             last_post_at: None,
             join_queue: VecDeque::new(),
@@ -231,6 +233,7 @@ impl ChatSession {
         }
         self.ws_rx = None;
         self.status = ConnectionStatus::Disconnected;
+        self.shared.mark_tab_disconnected(&self.own_character);
     }
 
     pub fn send_protocol(&self, cmd: ClientCommand) {
@@ -256,7 +259,7 @@ impl ChatSession {
             || self.channel_convs.iter().any(|c| c.unread != UnreadState::None)
     }
 
-    /// Record an RP ad posted by `character` in `channel_id` (deduplicating identical ad text per channel).
+    /// Record an RP ad posted by `character` in `channel_id` (shared across all tabs).
     pub fn record_user_ad(
         &mut self,
         character: &str,
@@ -265,29 +268,18 @@ impl ChatSession {
         time: chrono::DateTime<chrono::Utc>,
         text: &str,
     ) {
-        let key = character.to_lowercase();
-        let entries = self.user_ads.entry(key).or_default();
-        entries.retain(|e| {
-            !(e.channel_id.eq_ignore_ascii_case(channel_id) && e.text == text)
-        });
-        entries.insert(
-            0,
-            UserAdEntry {
-                channel_id: channel_id.to_string(),
-                channel_name: channel_name.to_string(),
-                time,
-                text: text.to_string(),
-            },
-        );
-        entries.truncate(25);
+        self.shared
+            .record_user_ad(character, channel_id, channel_name, time, text);
     }
 
-    /// Return all recent RP ads seen from `character` during this session (newest first).
-    pub fn ads_by_character(&self, character: &str) -> &[UserAdEntry] {
-        self.user_ads
-            .get(&character.to_lowercase())
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    /// Return all recent RP ads seen from `character` across all tabs (newest first).
+    pub fn ads_by_character(&self, character: &str) -> Vec<UserAdEntry> {
+        self.shared.ads_by_character(character)
+    }
+
+    /// Return the count of cached RP ads for `character` without cloning.
+    pub fn ad_count_by_character(&self, character: &str) -> usize {
+        self.shared.ad_count_by_character(character)
     }
 
     /// Return joined channels that `character` is also currently in: `(channel_id, channel_name, member_count)`.
@@ -311,19 +303,40 @@ impl ChatSession {
         out
     }
 
-    pub fn own_character_obj(&self) -> Option<&Character> {
-        self.characters.get(&self.own_character.to_lowercase())
+    pub fn characters_read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, Character>> {
+        self.shared.characters_read()
     }
 
-    pub fn get_character(&self, name: &str) -> Option<&Character> {
-        self.characters.get(&name.to_lowercase())
+    pub fn characters_write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, Character>> {
+        self.shared.characters_write()
     }
 
-    pub fn get_or_create_character(&mut self, name: &str) -> &mut Character {
-        let key = name.to_lowercase();
-        self.characters
-            .entry(key)
-            .or_insert_with(|| Character::new(name))
+    pub fn with_character<R>(&self, name: &str, f: impl FnOnce(&Character) -> R) -> Option<R> {
+        self.shared.with_character(name, f)
+    }
+
+    pub fn get_character_cloned(&self, name: &str) -> Option<Character> {
+        self.shared.get_character_cloned(name)
+    }
+
+    pub fn with_character_mut<R>(&self, name: &str, f: impl FnOnce(&mut Character) -> R) -> R {
+        self.shared.with_character_mut(name, f)
+    }
+
+    pub fn is_character_friend(&self, name: &str) -> bool {
+        self.character_friends_set.contains(&name.to_lowercase())
+    }
+
+    pub fn set_character_friend(&mut self, name: &str, is_friend: bool) {
+        let low = name.to_lowercase();
+        if is_friend {
+            if self.character_friends_set.insert(low) {
+                self.character_friend_list.push(name.to_string());
+            }
+        } else if self.character_friends_set.remove(&low) {
+            self.character_friend_list
+                .retain(|n| !n.eq_ignore_ascii_case(name));
+        }
     }
 
     pub fn select_conversation(&mut self, key: &str) {
@@ -886,14 +899,15 @@ impl ChatSession {
         match kind {
             ConversationKind::Private => {
                 let Some(recipient) = partner else { return };
-                if let Some(ch) = self.get_character(&recipient) {
-                    if ch.status == Status::Offline {
+                let char_check = self.with_character(&recipient, |ch| (ch.status, ch.is_ignored));
+                if let Some((st, is_ignored)) = char_check {
+                    if st == Status::Offline {
                         if let Some(conv) = self.conversation_mut(conv_key) {
                             conv.error_text = Some(format!("{recipient} is offline."));
                         }
                         return;
                     }
-                    if ch.is_ignored {
+                    if is_ignored {
                         if let Some(conv) = self.conversation_mut(conv_key) {
                             conv.error_text = Some(format!("You are ignoring {recipient}."));
                         }
@@ -1001,8 +1015,7 @@ impl ChatSession {
 
     pub fn is_op_in_channel(&self, channel_id: &str, character: &str) -> bool {
         if self
-            .get_character(character)
-            .map(|c| c.is_chat_op)
+            .with_character(character, |c| c.is_chat_op)
             .unwrap_or(false)
         {
             return true;
@@ -1075,7 +1088,15 @@ impl ChatSession {
         if !enabled {
             return;
         }
-        if !self.private_convs.iter().any(|c| c.key == pm_key) {
+        if let Some(pm) = self.private_convs.iter().find(|c| c.key == pm_key) {
+            if pm
+                .chat_messages
+                .back()
+                .is_some_and(|m| m.msg_type == LogMessageType::Event && m.text == text)
+            {
+                return;
+            }
+        } else {
             return;
         }
         let id = self.alloc_msg_id();
@@ -1188,10 +1209,8 @@ impl ChatSession {
                         .iter()
                         .filter_map(|c| c.channel_id.clone())
                         .collect();
-                    // Mark everyone offline until reconnect repopulates LIS
-                    for ch in self.characters.values_mut() {
-                        ch.status = Status::Offline;
-                    }
+                    // Mark everyone offline only if this was the last connected tab on this host
+                    self.shared.mark_tab_disconnected(&self.own_character);
                     self.add_console_event(
                         "Disconnected from F-Chat server.",
                         true,
@@ -1216,9 +1235,9 @@ impl ChatSession {
             WsEvent::FriendsLoaded(pairs) => {
                 self.friend_list.clear();
                 self.character_friend_list.clear();
+                self.character_friends_set.clear();
                 self.friend_sources.clear();
                 let mut friend_keys = HashSet::new();
-                let mut char_friend_keys = HashSet::new();
                 for p in pairs {
                     let dl = p.dest.to_lowercase();
                     if friend_keys.insert(dl.clone()) {
@@ -1229,16 +1248,13 @@ impl ChatSession {
                         sources.push(p.source.clone());
                     }
                     if p.source.eq_ignore_ascii_case(&self.own_character)
-                        && char_friend_keys.insert(dl.clone())
+                        && self.character_friends_set.insert(dl.clone())
                     {
                         self.character_friend_list.push(p.dest.clone());
                     }
-                    let is_char_friend = p.source.eq_ignore_ascii_case(&self.own_character);
-                    let ch = self.get_or_create_character(&p.dest);
-                    ch.is_friend = true;
-                    if is_char_friend {
-                        ch.is_character_friend = true;
-                    }
+                    self.with_character_mut(&p.dest, |ch| {
+                        ch.is_friend = true;
+                    });
                 }
                 for sources in self.friend_sources.values_mut() {
                     sources.sort_by_key(|s| s.to_lowercase());
@@ -1247,8 +1263,9 @@ impl ChatSession {
             WsEvent::BookmarksLoaded(bookmarks) => {
                 self.bookmark_list = bookmarks.clone();
                 for b in bookmarks {
-                    let ch = self.get_or_create_character(&b);
-                    ch.is_bookmarked = true;
+                    self.with_character_mut(&b, |ch| {
+                        ch.is_bookmarked = true;
+                    });
                 }
             }
             WsEvent::ServerCmd(cmd) => {
@@ -1280,35 +1297,47 @@ impl ChatSession {
             }
             ServerCommand::Adl { ops } => {
                 self.op_list = ops.clone();
+                let mut chars = self.characters_write();
                 for op in ops {
-                    self.get_or_create_character(&op).is_chat_op = true;
+                    let key = op.to_lowercase();
+                    chars
+                        .entry(key)
+                        .or_insert_with(|| Character::new(&op))
+                        .is_chat_op = true;
                 }
             }
             ServerCommand::Aop { character } => {
                 if !self.op_list.contains(&character) {
                     self.op_list.push(character.clone());
                 }
-                self.get_or_create_character(&character).is_chat_op = true;
+                self.with_character_mut(&character, |ch| ch.is_chat_op = true);
                 self.add_console_event(format!("{character} has been promoted to ChatOp."), false, general);
             }
             ServerCommand::Dop { character } => {
                 self.op_list.retain(|o| o != &character);
-                self.get_or_create_character(&character).is_chat_op = false;
+                self.with_character_mut(&character, |ch| ch.is_chat_op = false);
                 self.add_console_event(format!("{character} has been demoted from ChatOp."), false, general);
             }
             ServerCommand::Frl { characters } => {
+                let mut chars = self.characters_write();
                 for name in characters {
-                    let _ = self.get_or_create_character(&name);
+                    let key = name.to_lowercase();
+                    chars.entry(key).or_insert_with(|| Character::new(&name));
                 }
             }
             ServerCommand::Ign(payload) => match payload {
                 IgnPayload::Init(list) | IgnPayload::List(list) => {
-                    for ch in self.characters.values_mut() {
+                    self.ignore_list = list.iter().map(|s| s.to_lowercase()).collect();
+                    let mut chars = self.characters_write();
+                    for ch in chars.values_mut() {
                         ch.is_ignored = false;
                     }
-                    self.ignore_list = list.iter().map(|s| s.to_lowercase()).collect();
                     for name in &list {
-                        self.get_or_create_character(name).is_ignored = true;
+                        let key = name.to_lowercase();
+                        chars
+                            .entry(key)
+                            .or_insert_with(|| Character::new(name))
+                            .is_ignored = true;
                     }
                 }
                 IgnPayload::Add(name) => {
@@ -1316,19 +1345,21 @@ impl ChatSession {
                     if !self.ignore_list.contains(&low) {
                         self.ignore_list.push(low);
                     }
-                    self.get_or_create_character(&name).is_ignored = true;
+                    self.with_character_mut(&name, |ch| ch.is_ignored = true);
                     self.add_console_event(format!("Added {name} to ignore list."), true, general);
                 }
                 IgnPayload::Delete(name) => {
                     let low = name.to_lowercase();
                     self.ignore_list.retain(|n| n != &low);
-                    self.get_or_create_character(&name).is_ignored = false;
+                    self.with_character_mut(&name, |ch| ch.is_ignored = false);
                     self.add_console_event(format!("Removed {name} from ignore list."), true, general);
                 }
             },
             ServerCommand::Lis { characters } => {
+                let mut chars = self.characters_write();
                 for (name, gender, status, statusmsg) in characters {
-                    let ch = self.get_or_create_character(&name);
+                    let key = name.to_lowercase();
+                    let ch = chars.entry(key).or_insert_with(|| Character::new(&name));
                     ch.name = name;
                     ch.gender = gender;
                     ch.status = status;
@@ -1342,16 +1373,16 @@ impl ChatSession {
                 status,
             } => {
                 let is_self = identity.eq_ignore_ascii_case(&self.own_character);
-                let is_interesting = {
-                    let ch = self.get_or_create_character(&identity);
+                let is_interesting = self.with_character_mut(&identity, |ch| {
                     ch.name = identity.clone();
                     ch.gender = gender;
                     ch.status = status;
                     ch.is_friend || ch.is_bookmarked
-                };
+                });
                 if is_self {
                     self.status = ConnectionStatus::Connected;
                     self.own_character = identity.clone();
+                    self.shared.mark_tab_connected(&self.own_character);
                     self.add_console_event(
                         format!("Connected to F-Chat as {identity}."),
                         false,
@@ -1397,11 +1428,10 @@ impl ChatSession {
                 }
             }
             ServerCommand::Fln { character } => {
-                let is_interesting = {
-                    let ch = self.get_or_create_character(&character);
+                let is_interesting = self.with_character_mut(&character, |ch| {
                     ch.status = Status::Offline;
                     ch.is_friend || ch.is_bookmarked
-                };
+                });
                 // Remove from all joined channels
                 for chan in self.channels.values_mut() {
                     chan.members.remove(&character);
@@ -1427,19 +1457,19 @@ impl ChatSession {
                     self.own_status = status;
                     self.own_status_msg = statusmsg.clone();
                 }
-                let (is_interesting, status_changed, changed_text) = {
-                    let ch = self.get_or_create_character(&character);
-                    let st_changed = ch.status != status;
-                    ch.status = status;
-                    ch.previous_status_text = ch.status_text.clone();
-                    ch.status_text = statusmsg.clone();
-                    (
-                        ch.is_friend || ch.is_bookmarked,
-                        st_changed,
-                        ch.has_status_text_changed(),
-                    )
-                };
-                if !is_self && (status_changed || changed_text) {
+                let (is_interesting, status_changed, changed_text) =
+                    self.with_character_mut(&character, |ch| {
+                        let st_changed = ch.status != status;
+                        ch.status = status;
+                        ch.previous_status_text = ch.status_text.clone();
+                        ch.status_text = statusmsg.clone();
+                        (
+                            ch.is_friend || ch.is_bookmarked,
+                            st_changed,
+                            ch.has_status_text_changed(),
+                        )
+                    });
+                if !is_self {
                     let detail = if statusmsg.is_empty() {
                         format!("[user]{character}[/user] is now {}.", status.display_name())
                     } else {
@@ -1448,7 +1478,11 @@ impl ChatSession {
                             status.display_name()
                         )
                     };
-                    if is_interesting && changed_text && general.show_signin_notifications {
+                    if (status_changed || changed_text)
+                        && is_interesting
+                        && changed_text
+                        && general.show_signin_notifications
+                    {
                         self.add_console_event(detail.clone(), false, general);
                     }
                     self.push_pm_status_event(&character, detail, general);
@@ -2133,22 +2167,22 @@ impl ChatSession {
                     if !self.bookmark_list.iter().any(|b| b.eq_ignore_ascii_case(&name)) {
                         self.bookmark_list.push(name.clone());
                     }
-                    self.get_or_create_character(&name).is_bookmarked = true;
+                    self.with_character_mut(&name, |ch| ch.is_bookmarked = true);
                 }
                 RtbPayload::TrackRem { name } => {
                     self.bookmark_list.retain(|b| !b.eq_ignore_ascii_case(&name));
-                    self.get_or_create_character(&name).is_bookmarked = false;
+                    self.with_character_mut(&name, |ch| ch.is_bookmarked = false);
                 }
                 RtbPayload::FriendAdd { name } => {
                     if !self.friend_list.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
                         self.friend_list.push(name.clone());
                     }
-                    self.get_or_create_character(&name).is_friend = true;
+                    self.with_character_mut(&name, |ch| ch.is_friend = true);
                     self.add_console_event(format!("[user]{name}[/user] is now your friend."), false, general);
                 }
                 RtbPayload::FriendRemove { name } => {
                     self.friend_list.retain(|f| !f.eq_ignore_ascii_case(&name));
-                    self.get_or_create_character(&name).is_friend = false;
+                    self.with_character_mut(&name, |ch| ch.is_friend = false);
                 }
                 RtbPayload::FriendRequest { name } => {
                     self.unread_notifications_count += 1;

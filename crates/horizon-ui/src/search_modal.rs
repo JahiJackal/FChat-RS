@@ -456,8 +456,9 @@ fn render_search_results_view(
     let fq = modals.search_results_filter.trim().to_lowercase();
     let mut looking_results: Vec<String> = Vec::new();
     let mut other_results: Vec<String> = Vec::new();
+    let chars = sess.characters_read();
     for name in &sess.search_results {
-        let ch = sess.get_character(name);
+        let ch = chars.get(&name.to_lowercase());
         let status = ch.map(|c| c.status).unwrap_or(Status::Online);
         if !fq.is_empty() {
             let name_match = name.to_lowercase().contains(&fq);
@@ -535,11 +536,11 @@ fn render_search_results_view(
                 ui.add_space(4.0);
 
                 for name in &looking_results {
-                    let ch = sess.get_character(name);
+                    let ch = chars.get(&name.to_lowercase());
                     let gender = ch.map(|c| c.effective_gender()).unwrap_or(Gender::None);
                     let status_txt = ch.map(|c| c.status_text.as_str()).unwrap_or("");
-                    let is_friend =
-                        ch.map(|c| c.is_friend || c.is_character_friend).unwrap_or(false);
+                    let is_friend = sess.is_character_friend(name)
+                        || ch.map(|c| c.is_friend).unwrap_or(false);
                     let is_bm = ch.map(|c| c.is_bookmarked).unwrap_or(false);
                     let name_col = palette.character_name_color(
                         gender,
@@ -670,7 +671,7 @@ fn render_search_results_view(
                                             show_gender_markers: general.show_gender_markers,
                                             animated_eicons: general.animated_eicons,
                                             base_font_size: (general.font_size * 0.90).max(11.5),
-                                            characters: &sess.characters,
+                                            characters: &chars,
                                             images,
                                             revealed_spoilers,
                                             scope_id: &scope,
@@ -756,12 +757,11 @@ fn render_search_results_view(
                 ui.add_space(3.0);
 
                 for name in &other_results {
-                    let ch = sess.get_character(name);
+                    let ch = chars.get(&name.to_lowercase());
                     let status = ch.map(|c| c.status).unwrap_or(Status::Online);
                     let gender = ch.map(|c| c.effective_gender()).unwrap_or(Gender::None);
-                    let is_friend_or_bm = ch
-                        .map(|c| c.is_friend || c.is_character_friend || c.is_bookmarked)
-                        .unwrap_or(false);
+                    let is_friend_or_bm = sess.is_character_friend(name)
+                        || ch.map(|c| c.is_friend || c.is_bookmarked).unwrap_or(false);
                     let name_col = palette.character_name_color(
                         gender,
                         images.effective_name_color_override(name),
@@ -898,6 +898,7 @@ fn render_search_results_view(
             }
         });
 
+    drop(chars);
     if let Some(target) = open_pm_for {
         let k = sess.ensure_private_conversation(&target);
         sess.select_conversation(&k);
