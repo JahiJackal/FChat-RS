@@ -4,6 +4,28 @@ All notable changes to **Feather** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-12-21
+
+### Added
+- **Cross-Tab Shared Server State (`fchat-core/src/shared_state.rs`)**:
+  - Multiple open character tabs on the same F-Chat server now share a single online `characters` table and a single bounded `user_ads` cache (deduplicated across all channels, capped at 4 distinct ads per character and 600 senders with a 4-hour TTL), cutting multi-tab RAM usage significantly while keeping per-character friend lists isolated.
+  - The **View Ads** modal now shows all channels an ad was posted in as clickable jump links.
+- **Taskbar Flashing & Unread Window Title Badge (`app.rs`, `audio.rs`)**:
+  - Background notifications now trigger native taskbar flashing on both Linux (`_NET_WM_STATE_DEMANDS_ATTENTION` / `xdg_activation_v1`) and Windows (`FlashWindowEx`), clearing automatically on focus.
+  - Dynamically updates the window title with unread indicators (`(N) Feather` / `• Feather` / `Feather`) and attaches Feather's icon and desktop entry hint to Linux desktop notifications.
+- **Open-Source Collaboration & Documentation**:
+  - Added GNU GPL-3.0 `LICENSE`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `rustfmt.toml`, GitHub PR/Issue templates, and enforced `RUSTFLAGS: -D warnings` in CI.
+
+### Changed
+- **Streamlined EIcon Picker (`chat/eicon_picker.rs`)**:
+  - Replaced the separate `"By name:"` bar and redundant tabs with a single unified search bar that shows **Pinned** eicons by default and searches immediately as you type (exact match first, including unindexed names).
+  - **Shift + Left-click** inserts an eicon without closing the picker so you can insert multiple eicons in sequence.
+- **On-Demand Visualiser Presets & Real BBCode URLs (`visualiser/preset_cache.rs`, `visualize_presets.rs`)**:
+  - Custom Visualiser presets now load lazily only while the Visualiser or **Settings → Visualiser** is open, and immediately unload from RAM/VRAM on close.
+  - Presets can now be created with just an Image URL (no local file required), existing presets have an inline editable `URL:` field in Settings, and `Copy BBCode` requires a real `http://`/`https://` URL instead of copying an `[url=IMAGE_URL]` placeholder.
+
+---
+
 ## [0.8.5] - 2026-12-21
 
 ### Added
