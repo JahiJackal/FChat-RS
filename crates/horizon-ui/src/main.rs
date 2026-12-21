@@ -6,6 +6,7 @@ mod backup_modal;
 mod bbcode;
 mod bbcode_render;
 mod bbcode_select;
+mod cache;
 mod char_select;
 mod chat;
 mod chat_overlays;

@@ -19,7 +19,6 @@ const MAX_EMBED_DIM: u32 = 720;
 const MAX_GALLERY_DIM: u32 = 2048;
 
 const MAX_RAM_TEXTURES: usize = 2400;
-const EVICT_BATCH: usize = 128;
 const MAX_CONCURRENT_FETCHES: usize = 8;
 /// Default fetch priority for non-feed UI (tabs, sidebar, profiles, hover cards).
 /// Visible chat messages use `100_000 + group_idx` (newest visible first),
@@ -65,8 +64,10 @@ struct CachedTexture {
     total_duration: Duration,
     started_at: Instant,
     size: [u32; 2],
+    bytes: usize,
     is_video: bool,
     last_used_frame: u64,
+    last_used_at: Instant,
 }
 
 #[derive(Clone)]
@@ -200,6 +201,7 @@ pub struct ImageCache {
     show_horizon_portraits: bool,
     show_horizon_name_colors: bool,
     current_frame: u64,
+    last_sweep_at: Instant,
 }
 
 impl ImageCache {
@@ -242,6 +244,7 @@ impl ImageCache {
             show_horizon_portraits: true,
             show_horizon_name_colors: true,
             current_frame: 1,
+            last_sweep_at: Instant::now(),
         }
     }
 
@@ -373,15 +376,19 @@ impl ImageCache {
                         total += delay;
                         tex_frames.push((handle, delay));
                     }
+                    let now = Instant::now();
+                    let bytes = crate::cache::evict::estimate_texture_bytes(size, tex_frames.len());
                     self.loaded.insert(
                         url,
                         CachedTexture {
                             frames: tex_frames,
                             total_duration: total,
-                            started_at: Instant::now(),
+                            started_at: now,
                             size,
+                            bytes,
                             is_video,
                             last_used_frame: frame,
+                            last_used_at: now,
                         },
                     );
                     uploaded = true;
@@ -395,34 +402,44 @@ impl ImageCache {
                 }
             }
         }
-        if uploaded {
-            self.evict_lru_if_needed();
+        let due_periodic_sweep =
+            self.last_sweep_at.elapsed() >= crate::cache::evict::PERIODIC_SWEEP_INTERVAL;
+        if uploaded || due_periodic_sweep {
+            self.evict_lru_if_needed(due_periodic_sweep);
         }
         if uploaded || slot_freed {
             ctx.request_repaint();
         }
     }
 
-    fn evict_lru_if_needed(&mut self) {
-        if self.loaded.len() <= MAX_RAM_TEXTURES {
+    fn evict_lru_if_needed(&mut self, run_ttl_sweep: bool) {
+        let now = Instant::now();
+        if run_ttl_sweep {
+            self.last_sweep_at = now;
+        }
+        if self.loaded.is_empty() {
             return;
         }
-        // Never evict textures that were actively rendered in the last 2 frames;
-        // this completely prevents thrashing/blinking on ad-heavy channels.
-        let min_protected_frame = self.current_frame.saturating_sub(2);
-        let to_remove = (self.loaded.len() - MAX_RAM_TEXTURES + EVICT_BATCH).min(self.loaded.len());
-        let mut candidates: Vec<(String, u64)> = self
+        let candidates: Vec<crate::cache::evict::EvictCandidate<'_>> = self
             .loaded
             .iter()
-            .filter(|(_, v)| v.last_used_frame < min_protected_frame)
-            .map(|(k, v)| (k.clone(), v.last_used_frame))
+            .map(|(k, v)| crate::cache::evict::EvictCandidate {
+                key: k.as_str(),
+                bytes: v.bytes,
+                last_used_frame: v.last_used_frame,
+                last_used_at: v.last_used_at,
+            })
             .collect();
-        if candidates.is_empty() {
-            return;
-        }
-        candidates.sort_unstable_by_key(|(_, f)| *f);
-        for (k, _) in candidates.into_iter().take(to_remove) {
-            self.loaded.remove(&k);
+        let to_evict = crate::cache::evict::select_evictions(
+            &candidates,
+            self.current_frame,
+            now,
+            crate::cache::evict::MAX_RAM_TEXTURE_BYTES,
+            MAX_RAM_TEXTURES,
+            run_ttl_sweep,
+        );
+        for key in to_evict {
+            self.loaded.remove(&key);
         }
     }
 
@@ -439,6 +456,7 @@ impl ImageCache {
         let frame = self.current_frame;
         if let Some(entry) = self.loaded.get_mut(url) {
             entry.last_used_frame = frame;
+            entry.last_used_at = Instant::now();
             let (tex, next_frame) = entry.current_texture();
             if let Some(wait) = next_frame {
                 ctx.request_repaint_after(wait);
