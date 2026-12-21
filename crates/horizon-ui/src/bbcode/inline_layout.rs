@@ -161,12 +161,15 @@ fn text_format_for_style(
 
 /// Paint a contiguous run of styled inline text spans as a single wrapped `LayoutJob`,
 /// returning the `Response` so the caller can attach the BBCode context menu.
+/// When `interactive` is `false` (e.g. inside a click-through hover preview card), allocates
+/// with `Sense::empty()` so clicks pass straight through to widgets underneath.
 pub fn render_styled_text_run(
     ui: &mut Ui,
     run: &[(&str, TextStyleState)],
     palette: &ThemePalette,
     base_font_size: f32,
     atoms: &mut Vec<SelectableAtom>,
+    interactive: bool,
 ) -> egui::Response {
     let mut job = LayoutJob::default();
     job.wrap.max_width = ui.available_width().max(24.0);
@@ -188,33 +191,40 @@ pub fn render_styled_text_run(
     }
 
     let galley = ui.fonts(|f| f.layout_job(job));
-    let (rect, lbl_resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+    let sense = if interactive {
+        Sense::click()
+    } else {
+        Sense::empty()
+    };
+    let (rect, lbl_resp) = ui.allocate_exact_size(galley.size(), sense);
     ui.painter()
         .galley(rect.min, galley.clone(), palette.text_primary);
 
-    crate::unit_convert::show_measurement_hover_on_galley(
-        ui,
-        &lbl_resp,
-        rect.min,
-        &galley,
-        &combined,
-        palette,
-    );
-    crate::unit_convert::capture_rclick_length_measurement(
-        ui,
-        &lbl_resp,
-        rect.min,
-        &galley,
-        &combined,
-    );
+    if interactive {
+        crate::unit_convert::show_measurement_hover_on_galley(
+            ui,
+            &lbl_resp,
+            rect.min,
+            &galley,
+            &combined,
+            palette,
+        );
+        crate::unit_convert::capture_rclick_length_measurement(
+            ui,
+            &lbl_resp,
+            rect.min,
+            &galley,
+            &combined,
+        );
 
-    atoms.push(SelectableAtom::RichText {
-        rect,
-        galley_pos: rect.min,
-        galley: Some(galley),
-        text: combined,
-        spans,
-    });
+        atoms.push(SelectableAtom::RichText {
+            rect,
+            galley_pos: rect.min,
+            galley: Some(galley),
+            text: combined,
+            spans,
+        });
+    }
 
     lbl_resp
 }

@@ -362,7 +362,7 @@ pub fn render_bbcode(
     nodes: &[BBCodeNode],
     rctx: &mut BBCodeRenderCtx<'_>,
 ) -> Option<BBCodeAction> {
-    render_bbcode_inner(ui, nodes, rctx, None, false)
+    render_bbcode_inner(ui, nodes, rctx, None, false, true)
 }
 
 /// Render a `/me` action message with `<sender>` prepended inline in bold italic `sender_color`,
@@ -389,6 +389,7 @@ pub fn render_action_bbcode(
         rctx,
         prefix.as_ref().map(|(p, c)| (p.as_str(), *c)),
         true,
+        true,
     )
 }
 
@@ -398,6 +399,7 @@ fn render_bbcode_inner(
     rctx: &mut BBCodeRenderCtx<'_>,
     action_prefix: Option<(&str, Color32)>,
     default_italic: bool,
+    interactive: bool,
 ) -> Option<BBCodeAction> {
     let mut action = None;
     let mut spoiler_counter = 0usize;
@@ -445,13 +447,22 @@ fn render_bbcode_inner(
                         &mut spoiler_counter,
                         &mut atoms,
                         &mut action,
+                        interactive,
                     );
                 });
             });
         }
     });
 
-    finish_bbcode_selection(ui, rctx.scope_id, block_resp.response.rect, &atoms, rctx.palette);
+    if interactive {
+        finish_bbcode_selection(
+            ui,
+            rctx.scope_id,
+            block_resp.response.rect,
+            &atoms,
+            rctx.palette,
+        );
+    }
     action
 }
 
@@ -503,7 +514,17 @@ fn render_nodes(
     atoms: &mut Vec<SelectableAtom>,
     action: &mut Option<BBCodeAction>,
 ) {
-    render_nodes_with_prefix(ui, nodes, style, None, rctx, spoiler_counter, atoms, action);
+    render_nodes_with_prefix(
+        ui,
+        nodes,
+        style,
+        None,
+        rctx,
+        spoiler_counter,
+        atoms,
+        action,
+        true,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -516,6 +537,7 @@ fn render_nodes_with_prefix(
     spoiler_counter: &mut usize,
     atoms: &mut Vec<SelectableAtom>,
     action: &mut Option<BBCodeAction>,
+    interactive: bool,
 ) {
     let mut items: Vec<InlineItem<'_>> = Vec::with_capacity(nodes.len() + 1);
     if let Some((prefix_text, prefix_col)) = leading_prefix {
@@ -545,24 +567,39 @@ fn render_nodes_with_prefix(
                     rctx.palette,
                     rctx.base_font_size,
                     atoms,
+                    interactive,
                 );
-                let span_bb =
-                    crate::bbcode_select::serialize_all_atoms(&atoms[atoms.len() - 1..]);
-                attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb, action);
+                if interactive {
+                    let span_bb =
+                        crate::bbcode_select::serialize_all_atoms(&atoms[atoms.len() - 1..]);
+                    attach_bbcode_text_context_menu(&lbl_resp, rctx.scope_id, span_bb, action);
+                }
             }
             InlineItem::Newline => {
-                atoms.push(SelectableAtom::Newline);
+                if interactive {
+                    atoms.push(SelectableAtom::Newline);
+                }
                 ui.end_row();
                 i += 1;
             }
             InlineItem::Widget { node, style } => {
                 i += 1;
-                render_widget_node(ui, node, style, rctx, spoiler_counter, atoms, action);
+                render_widget_node(
+                    ui,
+                    node,
+                    style,
+                    rctx,
+                    spoiler_counter,
+                    atoms,
+                    action,
+                    interactive,
+                );
             }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_widget_node(
     ui: &mut Ui,
     node: &BBCodeNode,
@@ -571,6 +608,7 @@ fn render_widget_node(
     spoiler_counter: &mut usize,
     atoms: &mut Vec<SelectableAtom>,
     action: &mut Option<BBCodeAction>,
+    interactive: bool,
 ) {
     match node {
             BBCodeNode::Heading(c) => {
@@ -765,6 +803,15 @@ fn render_widget_node(
                         .show(ui, |ui| {
                             render_nodes(ui, children, s, rctx, spoiler_counter, atoms, action);
                         });
+                } else if !interactive {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("[spoiler]")
+                                .small()
+                                .color(rctx.palette.warning),
+                        )
+                        .selectable(false),
+                    );
                 } else {
                     let btn = ui.add(
                         egui::Button::new(
@@ -791,6 +838,18 @@ fn render_widget_node(
                 } else {
                     Color32::from_rgb(0x5c, 0xa8, 0xff)
                 };
+                if !interactive {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(text)
+                                .size(rctx.base_font_size * style.scale)
+                                .underline()
+                                .color(link_color),
+                        )
+                        .selectable(false),
+                    );
+                    return;
+                }
                 let resp = ui.link(
                     RichText::new(text)
                         .size(rctx.base_font_size * style.scale)
@@ -863,6 +922,18 @@ fn render_widget_node(
                 } else {
                     name.clone()
                 };
+                if !interactive {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(display)
+                                .family(crate::fonts::bold_font_family())
+                                .size(rctx.base_font_size)
+                                .color(color),
+                        )
+                        .selectable(false),
+                    );
+                    return;
+                }
                 let resp = crate::chat::widgets::clickable_character_name(
                     ui,
                     &display,
@@ -884,6 +955,17 @@ fn render_widget_node(
             }
             BBCodeNode::Channel { id, title } => {
                 let label = format!(" #{title} ");
+                if !interactive {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(label)
+                                .size(rctx.base_font_size * 0.92)
+                                .color(Color32::from_rgb(0x88, 0xc8, 0xff)),
+                        )
+                        .selectable(false),
+                    );
+                    return;
+                }
                 let resp = ui
                     .add(
                         egui::Button::new(
@@ -907,6 +989,15 @@ fn render_widget_node(
                 }
             }
             BBCodeNode::Icon(name) => {
+                if !interactive {
+                    if let Some((tex, sz)) = rctx.images.get_or_load_avatar(ui.ctx(), name) {
+                        add_avatar_image(ui, &tex, sz, 40.0, 4.0, Sense::empty());
+                    } else {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::empty());
+                        ui.painter().rect_filled(rect, 4.0, rctx.palette.panel_bg);
+                    }
+                    return;
+                }
                 if let Some((tex, sz)) = rctx.images.get_or_load_avatar(ui.ctx(), name) {
                     let resp = add_avatar_image(ui, &tex, sz, 40.0, 4.0, Sense::click());
                     atoms.push(SelectableAtom::Atomic {
@@ -938,6 +1029,19 @@ fn render_widget_node(
             }
             BBCodeNode::EIcon(name) => {
                 let url = eicon_url(name, rctx.animated_eicons);
+                if !interactive {
+                    if let Some(tex) = rctx.images.get_or_load(ui.ctx(), &url) {
+                        ui.add(
+                            egui::Image::new((tex.id(), Vec2::splat(50.0)))
+                                .corner_radius(0.0)
+                                .sense(Sense::empty()),
+                        );
+                    } else {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(50.0), Sense::empty());
+                        ui.painter().rect_filled(rect, 0.0, rctx.palette.panel_bg);
+                    }
+                    return;
+                }
                 let resp = if let Some(tex) = rctx.images.get_or_load(ui.ctx(), &url) {
                     ui.add(
                         egui::Image::new((tex.id(), Vec2::splat(50.0)))
