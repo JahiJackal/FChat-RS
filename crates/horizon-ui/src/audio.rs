@@ -63,11 +63,16 @@ pub fn dispatch_notification(evt: &NotificationEvent, general: &GeneralSettings)
         let title = format!("{} — {}", evt.character_name, evt.title);
         let body = evt.body.clone();
         std::thread::spawn(move || {
-            let _ = notify_rust::Notification::new()
-                .summary(&title)
+            let mut n = notify_rust::Notification::new();
+            n.summary(&title)
                 .body(&body)
                 .appname("Feather")
-                .show();
+                .icon("feather");
+            #[cfg(target_os = "linux")]
+            {
+                n.hint(notify_rust::Hint::DesktopEntry("feather".to_string()));
+            }
+            let _ = n.show();
         });
     }
 }

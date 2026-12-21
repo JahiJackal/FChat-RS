@@ -247,6 +247,8 @@ pub struct HorizonApp {
     last_saved_general_json: String,
     ime_preedit_active: bool,
     last_auto_backup_check: Instant,
+    attention_requested: bool,
+    last_window_title: String,
 }
 
 impl HorizonApp {
@@ -368,6 +370,8 @@ impl HorizonApp {
             last_saved_general_json: initial_general_json,
             ime_preedit_active: false,
             last_auto_backup_check: Instant::now() - Duration::from_secs(50),
+            attention_requested: false,
+            last_window_title: "Feather".to_string(),
         };
 
         // Pre-fetch F-List mapping list and sync eicon index automatically in background
@@ -2020,8 +2024,38 @@ impl eframe::App for HorizonApp {
         if let Some(clip) = clipboard_out {
             ctx.copy_text(clip);
         }
-        for notif in &notifications {
-            audio::dispatch_notification(notif, &self.general);
+        if !notifications.is_empty() {
+            for notif in &notifications {
+                audio::dispatch_notification(notif, &self.general);
+            }
+            if !window_focused {
+                let attention = if notifications.iter().any(|n| n.is_urgent) {
+                    egui::UserAttentionType::Critical
+                } else {
+                    egui::UserAttentionType::Informational
+                };
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(attention));
+                self.attention_requested = true;
+            }
+        }
+        if window_focused && self.attention_requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Reset,
+            ));
+            self.attention_requested = false;
+        }
+        let total_mentions: usize = self.tabs.iter().map(|t| t.unread_mentions()).sum();
+        let any_unread = self.tabs.iter().any(|t| t.has_unread());
+        let desired_title = if total_mentions > 0 {
+            format!("({total_mentions}) Feather")
+        } else if any_unread {
+            "• Feather".to_string()
+        } else {
+            "Feather".to_string()
+        };
+        if desired_title != self.last_window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(desired_title.clone()));
+            self.last_window_title = desired_title;
         }
         if any_connected {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
