@@ -3039,17 +3039,28 @@ fn show_user_ads(
                             .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .link(
-                                            RichText::new(&ad.channel_name)
-                                                .strong()
-                                                .color(palette.accent_hover),
-                                        )
-                                        .on_hover_text("Jump to channel")
-                                        .clicked()
+                                ui.horizontal_wrapped(|ui| {
+                                    for (ch_idx, (chan_id, chan_name)) in
+                                        ad.channels.iter().enumerate()
                                     {
-                                        jump_to_chan = Some(ad.channel_id.clone());
+                                        if ch_idx > 0 {
+                                            ui.label(
+                                                RichText::new(",")
+                                                    .small()
+                                                    .color(palette.text_muted),
+                                            );
+                                        }
+                                        if ui
+                                            .link(
+                                                RichText::new(chan_name)
+                                                    .strong()
+                                                    .color(palette.accent_hover),
+                                            )
+                                            .on_hover_text("Jump to channel")
+                                            .clicked()
+                                        {
+                                            jump_to_chan = Some(chan_id.clone());
+                                        }
                                     }
                                     ui.label(
                                         RichText::new(format!("• {ts}"))

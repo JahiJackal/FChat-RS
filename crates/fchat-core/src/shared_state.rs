@@ -13,8 +13,8 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Maximum number of distinct ad senders retained in the shared `user_ads` cache.
 pub const MAX_AD_SENDERS: usize = 600;
-/// Maximum number of recent ads retained per sender.
-pub const MAX_ADS_PER_SENDER: usize = 25;
+/// Maximum number of distinct recent ads retained per sender.
+pub const MAX_ADS_PER_SENDER: usize = 4;
 /// Maximum age of cached ads before pruning when the sender table exceeds `MAX_AD_SENDERS`.
 pub const USER_AD_TTL_HOURS: i64 = 4;
 
@@ -87,8 +87,9 @@ impl SharedServerState {
         is_last
     }
 
-    /// Record an RP ad posted by `character` in `channel_id`, deduplicating identical
-    /// text per channel and bounding both per-sender and total sender counts.
+    /// Record an RP ad posted by `character` in `channel_id`.
+    /// Deduplicates by ad `text` across all channels—if the same ad is posted to multiple
+    /// channels, the text is stored once and all channels are recorded on the entry.
     pub fn record_user_ad(
         &self,
         character: &str,
@@ -103,17 +104,36 @@ impl SharedServerState {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let key = character.to_lowercase();
         let entries = ads.entry(key).or_default();
-        entries.retain(|e| !(e.channel_id.eq_ignore_ascii_case(channel_id) && e.text == text));
-        entries.insert(
-            0,
-            UserAdEntry {
-                channel_id: channel_id.to_string(),
-                channel_name: channel_name.to_string(),
-                time,
-                text: text.to_string(),
-            },
-        );
-        entries.truncate(MAX_ADS_PER_SENDER);
+
+        if let Some(pos) = entries.iter().position(|e| e.text == text) {
+            let mut existing = entries.remove(pos);
+            if time > existing.time {
+                existing.time = time;
+            }
+            if let Some(ch_pos) = existing
+                .channels
+                .iter()
+                .position(|(cid, _)| cid.eq_ignore_ascii_case(channel_id))
+            {
+                let item = existing.channels.remove(ch_pos);
+                existing.channels.insert(0, item);
+            } else {
+                existing
+                    .channels
+                    .insert(0, (channel_id.to_string(), channel_name.to_string()));
+            }
+            entries.insert(0, existing);
+        } else {
+            entries.insert(
+                0,
+                UserAdEntry {
+                    channels: vec![(channel_id.to_string(), channel_name.to_string())],
+                    time,
+                    text: text.to_string(),
+                },
+            );
+            entries.truncate(MAX_ADS_PER_SENDER);
+        }
 
         if ads.len() > MAX_AD_SENDERS {
             prune_user_ads(&mut ads, time, MAX_AD_SENDERS, USER_AD_TTL_HOURS);
@@ -200,12 +220,23 @@ mod tests {
     }
 
     #[test]
-    fn test_user_ads_shared_and_pruned_at_cap() {
+    fn test_user_ads_shared_dedup_across_channels_and_pruned_at_cap() {
         let shared = SharedServerState::new();
         let now = Utc::now();
         shared.record_user_ad("Alice", "Frontpage", "Frontpage", now, "LF RP!");
+        shared.record_user_ad("Alice", "Fantasy", "Fantasy", now, "LF RP!");
         assert_eq!(shared.ad_count_by_character("alice"), 1);
-        assert_eq!(shared.ads_by_character("ALICE")[0].text, "LF RP!");
+        let alice_ads = shared.ads_by_character("ALICE");
+        assert_eq!(alice_ads[0].text, "LF RP!");
+        assert_eq!(alice_ads[0].channels.len(), 2);
+        assert_eq!(alice_ads[0].channels[0].0, "Fantasy");
+        assert_eq!(alice_ads[0].channels[1].0, "Frontpage");
+
+        // Cap at MAX_ADS_PER_SENDER (4) distinct ads per character
+        for i in 0..6 {
+            shared.record_user_ad("Bob", "Frontpage", "Frontpage", now, &format!("Ad {i}"));
+        }
+        assert_eq!(shared.ad_count_by_character("bob"), MAX_ADS_PER_SENDER);
 
         // Verify pruning drops expired and oldest senders beyond cap
         let mut map = HashMap::new();
@@ -214,8 +245,7 @@ mod tests {
             map.insert(
                 format!("user_{i}"),
                 vec![UserAdEntry {
-                    channel_id: "c".into(),
-                    channel_name: "C".into(),
+                    channels: vec![("c".into(), "C".into())],
                     time: ts,
                     text: "ad".into(),
                 }],

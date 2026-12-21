@@ -49,8 +49,8 @@ pub enum WsEvent {
 
 #[derive(Debug, Clone)]
 pub struct UserAdEntry {
-    pub channel_id: String,
-    pub channel_name: String,
+    /// Channels `(channel_id, channel_name)` where this exact ad text was seen (newest first).
+    pub channels: Vec<(String, String)>,
     pub time: chrono::DateTime<chrono::Utc>,
     pub text: String,
 }
