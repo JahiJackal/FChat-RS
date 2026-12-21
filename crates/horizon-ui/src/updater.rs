@@ -8,7 +8,7 @@ use fchat_protocol::CLIENT_VERSION;
 use serde::Deserialize;
 
 const GITHUB_OWNER: &str = "JahiJackal";
-const GITHUB_REPO: &str = "FChat-RS";
+const GITHUB_REPO: &str = "Feather";
 
 #[derive(Debug, Clone)]
 pub struct ReleaseInfo {
@@ -85,11 +85,11 @@ pub fn extract_changelog_section(changelog_md: &str, tag_name: &str) -> Option<S
     }
 }
 
-/// Query GitHub Releases for the latest release of `JahiJackal/FChat-RS`.
+/// Query GitHub Releases for the latest release of `JahiJackal/Feather`.
 /// Returns `Ok(Some(ReleaseInfo))` if a newer version exists, or `Ok(None)` if already up to date.
 pub async fn check_latest_github_release() -> Result<Option<ReleaseInfo>, String> {
     let client = reqwest::Client::builder()
-        .user_agent(format!("F-Chat-RS/{CLIENT_VERSION}"))
+        .user_agent(format!("Feather/{CLIENT_VERSION}"))
         .timeout(std::time::Duration::from_secs(12))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;

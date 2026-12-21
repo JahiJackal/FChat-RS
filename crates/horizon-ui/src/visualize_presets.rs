@@ -188,7 +188,7 @@ pub fn spawn_remote_preset_fetch(
             rt.block_on(async move {
                 let client = reqwest::Client::builder()
                     .timeout(std::time::Duration::from_secs(20))
-                    .user_agent("FChat-RS")
+                    .user_agent("Feather")
                     .build()
                     .map_err(|e| format!("HTTP client error: {e}"))?;
                 let resp = client
