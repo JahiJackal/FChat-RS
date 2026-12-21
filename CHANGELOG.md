@@ -1,8 +1,28 @@
 # Changelog
 
-All notable changes to **F-Chat RS** are documented in this file.
+All notable changes to **Feather** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.8.5] - 2026-12-21
+
+### Added
+- **Cross-Character Friend Indicators (`hover_card.rs`, `fchat-core/src/session.rs`)**:
+  - Cached account-wide friend pairs so hovering over a character who is friends with another one of your characters displays **`★ Friend of <characters>`** directly on the hover card.
+- **Windows Wine Testing Setup (`run-wine.sh`, `.cargo/config.toml`)**:
+  - Added MinGW cross-compilation config (`x86_64-pc-windows-gnu`) and a `run-wine.sh` helper script to build and launch `feather.exe` in Wine with a portable `feather-data/` directory.
+
+### Changed
+- **Memory Management (`cache/evict.rs`, `media.rs`)**:
+  - Added hybrid tiered idle-TTL eviction (10 minutes for heavy assets `>= 512 KB`, 60 minutes for small assets) combined with a 180 MB byte-budget LRU ceiling to keep long-running RAM usage low.
+- **GitHub Repository Migration (`updater.rs`, `visualize_presets.rs`)**:
+  - Pointed the built-in GitHub Releases update checker and HTTP user-agents to `JahiJackal/Feather`.
+
+### Fixed
+- **Click-Through Hover Cards (`hover_card.rs`)**:
+  - Rewrote character hover cards to paint purely via `ctx.layer_painter(LayerId::new(Order::Tooltip, ...))` so mouse clicks pass cleanly through to underlying names, tabs, and buttons without ever blocking interaction.
+
+---
 
 ## [0.8.4] - 2026-12-20
 
