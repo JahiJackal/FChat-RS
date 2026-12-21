@@ -5,17 +5,21 @@
 //! - Collapsible built-in reference categories (Small Objects, People & Everyday, Famous Buildings)
 
 use crate::fonts::bold_font_family;
+use crate::modals::ModalAction;
 use crate::theme::ThemePalette;
+use crate::visualiser::preset_cache::seed_preset_texture;
 use crate::visualiser::stage::format_short_metric;
 use crate::visualize_modal::{
     RefCategory, RemoteImageState, TargetShape, VisualizeState, REF_OBJECTS,
 };
 use crate::visualize_presets::{
-    format_preset_bbcode, DownloadedRemotePreset, PresetHeightUnit,
+    format_preset_bbcode, format_visualiser_bbcode, DownloadedRemotePreset, PresetHeightUnit,
 };
 use egui::{Color32, RichText, ScrollArea, Stroke, Ui, Vec2};
-use fchat_storage::GeneralSettings;
+use fchat_storage::{CustomVisualiserPreset, GeneralSettings};
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
+use uuid::Uuid;
 
 pub struct CustomStageInput {
     pub label: String,
@@ -59,8 +63,9 @@ pub fn render_visualiser_sidebar(
     total_h: f32,
     now_secs: f64,
     vis: &mut VisualizeState,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
+    actions: &mut Vec<ModalAction>,
 ) -> bool {
     let mut open_preset_settings = false;
 
@@ -179,7 +184,9 @@ pub fn render_visualiser_sidebar(
                             .id_salt("vis_cat_add_input")
                             .default_open(false)
                             .show(ui, |ui| {
-                                render_add_input_section(ui, vis, general, palette);
+                                render_add_input_section(
+                                    ui, now_secs, vis, general, palette, actions,
+                                );
                             });
 
                             // ─── 2. COLLAPSIBLE "CUSTOM PRESETS" CATEGORY ─────
@@ -224,34 +231,36 @@ pub fn render_visualiser_sidebar(
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    let (bb, has_url) =
-                                                        format_preset_bbcode(preset);
-                                                    let tip = if has_url {
-                                                        format!("Copy BBCode to share: {bb}")
-                                                    } else {
-                                                        format!(
-                                                            "Copy BBCode template (set Share URL in Settings to auto-fill): {bb}"
-                                                        )
+                                                    let bb_opt = format_preset_bbcode(preset);
+                                                    let has_url = bb_opt.is_some();
+                                                    let tip = match &bb_opt {
+                                                        Some(bb) => format!("Copy BBCode to share: {bb}"),
+                                                        None => "No image URL saved — set its URL in Settings → Visualiser to copy BBCode.".to_string(),
                                                     };
                                                     if ui
-                                                        .small_button("BBCode")
+                                                        .add_enabled(
+                                                            has_url,
+                                                            egui::Button::new(
+                                                                RichText::new("BBCode").small(),
+                                                            ),
+                                                        )
                                                         .on_hover_text(tip)
+                                                        .on_disabled_hover_text(
+                                                            "No image URL saved — set its URL in Settings → Visualiser to copy BBCode.",
+                                                        )
                                                         .clicked()
                                                     {
-                                                        ui.ctx().copy_text(bb);
-                                                        let msg = if has_url {
-                                                            format!(
-                                                                "Copied BBCode for \"{}\"!",
-                                                                preset.name
-                                                            )
-                                                        } else {
-                                                            format!(
-                                                                "Copied BBCode template for \"{}\" (replace IMAGE_URL).",
-                                                                preset.name
-                                                            )
-                                                        };
-                                                        vis.share_status =
-                                                            Some((msg, false, now_secs + 4.0));
+                                                        if let Some(bb) = bb_opt {
+                                                            ui.ctx().copy_text(bb);
+                                                            vis.share_status = Some((
+                                                                format!(
+                                                                    "Copied BBCode for \"{}\"!",
+                                                                    preset.name
+                                                                ),
+                                                                false,
+                                                                now_secs + 4.0,
+                                                            ));
+                                                        }
                                                     }
                                                 },
                                             );
@@ -325,9 +334,11 @@ pub fn render_visualiser_sidebar(
 
 fn render_add_input_section(
     ui: &mut Ui,
+    now_secs: f64,
     vis: &mut VisualizeState,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
+    actions: &mut Vec<ModalAction>,
 ) {
     let draft = &mut vis.new_input_draft;
     ui.add(
@@ -447,6 +458,7 @@ fn render_add_input_section(
     if !vis.custom_inputs.is_empty() {
         ui.add_space(4.0);
         let mut remove_idx: Option<usize> = None;
+        let mut save_idx: Option<usize> = None;
         for (idx, inp) in vis.custom_inputs.iter().enumerate() {
             ui.horizontal(|ui| {
                 if matches!(inp.remote_state, RemoteImageState::Loading) {
@@ -472,8 +484,59 @@ fn render_add_input_section(
                     if ui.small_button("×").on_hover_text("Remove input").clicked() {
                         remove_idx = Some(idx);
                     }
+                    if let Some(ref url) = inp.image_url {
+                        if let Some(bb) = format_visualiser_bbcode(url, inp.height_cm) {
+                            if ui
+                                .small_button("BB")
+                                .on_hover_text(format!("Copy BBCode: {bb}"))
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(bb);
+                                vis.share_status = Some((
+                                    format!("Copied BBCode for \"{}\"!", inp.label),
+                                    false,
+                                    now_secs + 4.0,
+                                ));
+                            }
+                            if ui
+                                .small_button("Save")
+                                .on_hover_text("Save as a reusable URL-backed Custom Preset")
+                                .clicked()
+                            {
+                                save_idx = Some(idx);
+                            }
+                        }
+                    }
                 });
             });
+        }
+        if let Some(idx) = save_idx {
+            if let Some(inp) = vis.custom_inputs.get(idx) {
+                if let Some(ref url) = inp.image_url {
+                    let id = Uuid::new_v4().to_string();
+                    if let RemoteImageState::Ready {
+                        ref texture,
+                        aspect,
+                        ..
+                    } = inp.remote_state
+                    {
+                        seed_preset_texture(ui.ctx(), &id, texture.clone(), aspect);
+                    }
+                    general.custom_visualiser_presets.push(CustomVisualiserPreset {
+                        id,
+                        name: inp.label.clone(),
+                        height_cm: inp.height_cm,
+                        image_path: PathBuf::new(),
+                        source_url: Some(url.clone()),
+                    });
+                    actions.push(ModalAction::SaveGeneralSettings);
+                    vis.share_status = Some((
+                        format!("Saved \"{}\" as preset!", inp.label),
+                        false,
+                        now_secs + 4.0,
+                    ));
+                }
+            }
         }
         if let Some(idx) = remove_idx {
             vis.custom_inputs.remove(idx);

@@ -543,6 +543,17 @@ pub fn render_modals(
         }
     }
 
+    // Keep Visualiser preset textures unloaded whenever neither the Visualiser nor
+    // Settings → Visualiser is open, so presets consume 0 RAM/VRAM while chatting.
+    let using_visualiser_presets = modals.active == ActiveModal::VisualizeMeasurement
+        || (modals.active == ActiveModal::Settings && modals.settings_tab == 5);
+    if !using_visualiser_presets {
+        crate::visualiser::preset_cache::clear_visualiser_preset_cache(ctx);
+    }
+    if modals.active != ActiveModal::VisualizeMeasurement {
+        modals.visualize.release_loaded_media();
+    }
+
     actions
 }
 

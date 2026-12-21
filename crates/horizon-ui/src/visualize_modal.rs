@@ -7,8 +7,11 @@ use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
 use crate::svg_silhouettes::{self, get_or_rasterize_silhouette, SvgSilhouetteDef};
 use crate::theme::ThemePalette;
 use crate::visualize_presets::{
-    copy_color_image_to_clipboard, crop_color_image, get_or_load_custom_preset_texture,
-    save_downloaded_preset_bytes, spawn_remote_preset_fetch, DownloadedRemotePreset,
+    copy_color_image_to_clipboard, crop_color_image, spawn_remote_preset_fetch,
+    DownloadedRemotePreset,
+};
+use crate::visualiser::preset_cache::{
+    clear_visualiser_preset_cache, get_or_load_preset, seed_preset_texture, PresetTexLookup,
 };
 use crate::visualiser::sidebar::{render_visualiser_sidebar, CustomStageInput, NewInputDraft};
 use crate::visualiser::stage::{
@@ -17,7 +20,9 @@ use crate::visualiser::stage::{
 use egui::{Color32, Rect, RichText, Sense, TextureHandle, TextureOptions, Vec2};
 use fchat_storage::{CustomVisualiserPreset, GeneralSettings};
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetShape {
@@ -119,8 +124,6 @@ pub enum RemoteImageState {
     None,
     Loading,
     Ready {
-        bytes: Vec<u8>,
-        ext: String,
         texture: TextureHandle,
         aspect: f32,
     },
@@ -206,6 +209,19 @@ impl VisualizeState {
         self.apply_smart_defaults();
         if let Some(sh) = preferred_shape {
             self.target_shape = sh;
+        }
+    }
+
+    pub fn release_loaded_media(&mut self) {
+        if !matches!(self.remote_image_state, RemoteImageState::None) {
+            self.remote_image_state = RemoteImageState::None;
+        }
+        self.remote_image_rx = None;
+        for inp in &mut self.custom_inputs {
+            if !matches!(inp.remote_state, RemoteImageState::None) {
+                inp.remote_state = RemoteImageState::None;
+            }
+            inp.remote_rx = None;
         }
     }
 
@@ -363,8 +379,6 @@ pub fn show_visualize_modal(
                         TextureOptions::LINEAR,
                     );
                     vis.remote_image_state = RemoteImageState::Ready {
-                        bytes: dl.bytes,
-                        ext: dl.ext,
                         texture: tex,
                         aspect,
                     };
@@ -404,8 +418,6 @@ pub fn show_visualize_modal(
                             TextureOptions::LINEAR,
                         );
                         inp.remote_state = RemoteImageState::Ready {
-                            bytes: dl.bytes,
-                            ext: dl.ext,
                             texture: tex,
                             aspect,
                         };
@@ -520,6 +532,7 @@ pub fn show_visualize_modal(
                     vis,
                     general,
                     palette,
+                    actions,
                 ) {
                     open_preset_settings = true;
                 }
@@ -553,7 +566,9 @@ pub fn show_visualize_modal(
                                                     .color(Color32::from_rgb(235, 95, 95)),
                                             );
                                         }
-                                        RemoteImageState::Ready { bytes, ext, .. } => {
+                                        RemoteImageState::Ready {
+                                            texture, aspect, ..
+                                        } => {
                                             if let Some((ref msg, is_err)) = vis.save_preset_status
                                             {
                                                 let col = if is_err {
@@ -581,7 +596,7 @@ pub fn show_visualize_modal(
                                                         .fill(Color32::from_rgb(46, 152, 92)),
                                                     )
                                                     .on_hover_text(
-                                                        "Save this image and height as a custom Visualiser preset",
+                                                        "Save this image URL and height as a custom Visualiser preset (loaded on demand)",
                                                     )
                                                     .clicked()
                                                 {
@@ -591,33 +606,31 @@ pub fn show_visualize_modal(
                                                     } else {
                                                         name
                                                     };
-                                                    match save_downloaded_preset_bytes(bytes, ext) {
-                                                        Ok((id, dest)) => {
-                                                            general
-                                                                .custom_visualiser_presets
-                                                                .push(CustomVisualiserPreset {
-                                                                    id,
-                                                                    name: final_name.clone(),
-                                                                    height_cm: vis.target_cm,
-                                                                    image_path: dest,
-                                                                    source_url: vis
-                                                                        .remote_image_url
-                                                                        .clone(),
-                                                                });
-                                                            actions.push(
-                                                                ModalAction::SaveGeneralSettings,
-                                                            );
-                                                            vis.save_preset_status = Some((
-                                                                format!(
-                                                                    "Saved \"{final_name}\" as preset!"
-                                                                ),
-                                                                false,
-                                                            ));
-                                                        }
-                                                        Err(e) => {
-                                                            vis.save_preset_status = Some((e, true));
-                                                        }
-                                                    }
+                                                    let id = Uuid::new_v4().to_string();
+                                                    seed_preset_texture(
+                                                        ui.ctx(),
+                                                        &id,
+                                                        texture.clone(),
+                                                        *aspect,
+                                                    );
+                                                    general.custom_visualiser_presets.push(
+                                                        CustomVisualiserPreset {
+                                                            id,
+                                                            name: final_name.clone(),
+                                                            height_cm: vis.target_cm,
+                                                            image_path: PathBuf::new(),
+                                                            source_url: vis
+                                                                .remote_image_url
+                                                                .clone(),
+                                                        },
+                                                    );
+                                                    actions.push(ModalAction::SaveGeneralSettings);
+                                                    vis.save_preset_status = Some((
+                                                        format!(
+                                                            "Saved \"{final_name}\" as preset!"
+                                                        ),
+                                                        false,
+                                                    ));
                                                 }
                                             }
                                         }
@@ -701,8 +714,9 @@ pub fn show_visualize_modal(
                                         .iter()
                                         .find(|p| &p.id == cid)
                                 })
-                                .and_then(|p| {
-                                    get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                .and_then(|p| match get_or_load_preset(ui.ctx(), p) {
+                                    PresetTexLookup::Ready(tex, aspect) => Some((tex, aspect)),
+                                    _ => None,
                                 })
                             {
                                 ct
@@ -755,8 +769,9 @@ pub fn show_visualize_modal(
                                             .iter()
                                             .find(|p| &p.id == cid)
                                     })
-                                    .and_then(|p| {
-                                        get_or_load_custom_preset_texture(ui.ctx(), &p.image_path)
+                                    .and_then(|p| match get_or_load_preset(ui.ctx(), p) {
+                                        PresetTexLookup::Ready(tex, aspect) => Some((tex, aspect)),
+                                        _ => None,
                                     })
                                     .unwrap_or_else(|| {
                                         let def = target_shape_svg(inp.shape);
@@ -784,14 +799,13 @@ pub fn show_visualize_modal(
                             .iter()
                             .filter(|p| vis.selected_custom_refs.contains(&p.id))
                         {
-                            let (texture, aspect) = get_or_load_custom_preset_texture(
-                                ui.ctx(),
-                                &preset.image_path,
-                            )
-                            .unwrap_or_else(|| {
-                                let def = svg_silhouettes::SVG_BOX_PILLAR;
-                                (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
-                            });
+                            let (texture, aspect) = match get_or_load_preset(ui.ctx(), preset) {
+                                PresetTexLookup::Ready(tex, aspect) => (tex, aspect),
+                                _ => {
+                                    let def = svg_silhouettes::SVG_BOX_PILLAR;
+                                    (get_or_rasterize_silhouette(ui.ctx(), def), def.aspect())
+                                }
+                            };
                             stage_items.push(StageItem {
                                 title: preset.name.clone(),
                                 subtitle: format!(
@@ -837,9 +851,12 @@ pub fn show_visualize_modal(
     );
 
     if open_preset_settings {
+        vis.release_loaded_media();
         modals.settings_tab = 5;
         modals.active = ActiveModal::Settings;
     } else if !open {
+        vis.release_loaded_media();
+        clear_visualiser_preset_cache(ctx);
         modals.active = modals.return_to_modal.take().unwrap_or(ActiveModal::None);
     }
 }

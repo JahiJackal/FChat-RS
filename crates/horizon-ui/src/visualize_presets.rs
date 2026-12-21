@@ -5,7 +5,10 @@ use crate::fonts::bold_font_family;
 use crate::modals::{ModalAction, ModalStates};
 use crate::svg_silhouettes::rasterize_svg_document;
 use crate::theme::ThemePalette;
-use egui::{Color32, ColorImage, Pos2, Rect, RichText, Stroke, TextureHandle, TextureOptions, Vec2};
+use crate::visualiser::preset_cache::{
+    get_or_load_local_preview, get_or_load_preset, invalidate_preset_texture, PresetTexLookup,
+};
+use egui::{Color32, ColorImage, Pos2, Rect, RichText, Stroke, Vec2};
 use fchat_storage::{default_data_dir, CustomVisualiserPreset, GeneralSettings};
 use image::{DynamicImage, RgbaImage};
 use std::borrow::Cow;
@@ -51,6 +54,8 @@ pub struct VisualiserPresetDraft {
     pub unit: PresetHeightUnit,
     pub picked_path: Option<PathBuf>,
     pub source_url_input: String,
+    /// Per-preset inline URL edit buffers in Settings → Visualiser (keyed by preset ID).
+    pub editing_urls: HashMap<String, String>,
     pub status: Option<(String, bool)>,
 }
 
@@ -62,17 +67,22 @@ impl Default for VisualiserPresetDraft {
             unit: PresetHeightUnit::Cm,
             picked_path: None,
             source_url_input: String::new(),
+            editing_urls: HashMap::new(),
             status: None,
         }
     }
 }
 
-/// Format a shareable `[url=...]Visualiser: <size>[/url]` BBCode tag for a custom preset.
-/// Returns `(bbcode, has_real_url)`.
-pub fn format_preset_bbcode(preset: &CustomVisualiserPreset) -> (String, bool) {
-    let size_lbl = if preset.height_cm >= 100.0 {
-        let m = (preset.height_cm / 100.0).floor() as u64;
-        let rem_cm = (preset.height_cm - (m as f64) * 100.0).round() as u64;
+/// Format a shareable `[url=...]Visualiser: <size>[/url]` BBCode tag for a real image URL
+/// and height in cm. Returns `None` if `url` is not a valid `http://` or `https://` URL.
+pub fn format_visualiser_bbcode(url: &str, height_cm: f64) -> Option<String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return None;
+    }
+    let clean_size = if height_cm >= 100.0 {
+        let m = (height_cm / 100.0).floor() as u64;
+        let rem_cm = (height_cm - (m as f64) * 100.0).round() as u64;
         if rem_cm == 0 {
             format!("{m}m")
         } else if rem_cm >= 100 {
@@ -80,31 +90,19 @@ pub fn format_preset_bbcode(preset: &CustomVisualiserPreset) -> (String, bool) {
         } else {
             format!("{m}m{rem_cm:02}cm")
         }
+    } else if (height_cm - height_cm.round()).abs() < 0.05 {
+        format!("{}cm", height_cm.round() as u64)
     } else {
-        format!("{:.1}cm", preset.height_cm)
-            .trim_end_matches(".0cm")
-            .to_string()
-            + if (preset.height_cm - preset.height_cm.round()).abs() < 0.05 {
-                "cm"
-            } else {
-                ""
-            }
+        format!("{height_cm:.1}cm")
     };
-    let clean_size = if preset.height_cm < 100.0 && (preset.height_cm - preset.height_cm.round()).abs() < 0.05 {
-        format!("{}cm", preset.height_cm.round() as u64)
-    } else {
-        size_lbl
-    };
-    if let Some(url) = preset
-        .source_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-    {
-        (format!("[url={url}]Visualiser: {clean_size}[/url]"), true)
-    } else {
-        (format!("[url=IMAGE_URL]Visualiser: {clean_size}[/url]"), false)
-    }
+    Some(format!("[url={trimmed}]Visualiser: {clean_size}[/url]"))
+}
+
+/// Format a shareable `[url=...]Visualiser: <size>[/url]` BBCode tag for a custom preset.
+/// Returns `None` if the preset has no saved `source_url`.
+pub fn format_preset_bbcode(preset: &CustomVisualiserPreset) -> Option<String> {
+    let url = preset.source_url.as_deref()?;
+    format_visualiser_bbcode(url, preset.height_cm)
 }
 
 pub fn presets_storage_dir() -> PathBuf {
@@ -167,13 +165,11 @@ pub fn decode_preset_bytes(raw: &[u8], ext_hint: &str) -> Result<ColorImage, Str
 }
 
 pub struct DownloadedRemotePreset {
-    pub bytes: Vec<u8>,
-    pub ext: String,
     pub image: ColorImage,
 }
 
 /// Fetch a remote image URL (PNG/WebP/JPG/GIF/SVG) on a background thread and decode it
-/// for immediate display in the Visualiser, retaining raw bytes for one-click "Save as Preset".
+/// for on-demand display in the Visualiser.
 pub fn spawn_remote_preset_fetch(
     url: String,
     ctx: egui::Context,
@@ -228,34 +224,13 @@ pub fn spawn_remote_preset_fetch(
                     "png".to_string()
                 };
                 let image = decode_preset_bytes(&bytes, &ext)?;
-                Ok(DownloadedRemotePreset {
-                    bytes: bytes.to_vec(),
-                    ext,
-                    image,
-                })
+                Ok(DownloadedRemotePreset { image })
             })
         })();
         let _ = tx.send(res);
         ctx.request_repaint();
     });
     rx
-}
-
-/// Persist already-downloaded remote preset bytes into `<data_dir>/visualiser_presets/<id>.<ext>`.
-pub fn save_downloaded_preset_bytes(bytes: &[u8], ext: &str) -> Result<(String, PathBuf), String> {
-    let clean_ext = match ext.to_ascii_lowercase().as_str() {
-        "svg" => "svg",
-        "webp" => "webp",
-        "jpg" | "jpeg" => "jpg",
-        _ => "png",
-    };
-    let dir = presets_storage_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Failed to create presets directory: {e}"))?;
-    let id = Uuid::new_v4().to_string();
-    let dest = dir.join(format!("{id}.{clean_ext}"));
-    std::fs::write(&dest, bytes).map_err(|e| format!("Failed to save preset file: {e}"))?;
-    Ok((id, dest))
 }
 
 /// Trim fully-transparent (alpha <= 8) margins from an RGBA image so silhouettes sit cleanly
@@ -312,50 +287,13 @@ pub fn import_preset_image(source: &Path) -> Result<(String, PathBuf), String> {
 }
 
 pub fn delete_preset_file_if_managed(path: &Path) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
     let dir = presets_storage_dir();
     if path.starts_with(&dir) {
         let _ = std::fs::remove_file(path);
     }
-}
-
-#[derive(Clone)]
-struct CachedCustomPreset {
-    texture: Option<(TextureHandle, f32)>,
-}
-
-/// Lazily load and cache an `egui::TextureHandle` + aspect ratio (`w / h`) for a custom preset file.
-pub fn get_or_load_custom_preset_texture(
-    ctx: &egui::Context,
-    path: &Path,
-) -> Option<(TextureHandle, f32)> {
-    let cache_id = egui::Id::new("custom_visualiser_preset_tex_cache_v1");
-    let key = path.to_string_lossy().to_string();
-
-    let existing: Option<Option<(TextureHandle, f32)>> = ctx.data(|d| {
-        d.get_temp::<HashMap<String, CachedCustomPreset>>(cache_id)
-            .and_then(|m| m.get(&key).map(|c| c.texture.clone()))
-    });
-    if let Some(cached) = existing {
-        return cached;
-    }
-
-    let loaded = load_preset_color_image(path).ok().map(|img| {
-        let aspect = (img.size[0].max(1) as f32) / (img.size[1].max(1) as f32);
-        let tex = ctx.load_texture(format!("vis_custom_{key}"), img, TextureOptions::LINEAR);
-        (tex, aspect)
-    });
-
-    ctx.data_mut(|d| {
-        let map = d.get_temp_mut_or_default::<HashMap<String, CachedCustomPreset>>(cache_id);
-        map.insert(
-            key,
-            CachedCustomPreset {
-                texture: loaded.clone(),
-            },
-        );
-    });
-
-    loaded
 }
 
 /// Crop a full-window screenshot `ColorImage` to a logical `egui::Rect`.
@@ -545,17 +483,17 @@ pub fn render_visualiser_settings_tab(
 
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label("Share URL:");
+                ui.label("Image URL:");
                 ui.add(
                     egui::TextEdit::singleline(&mut draft.source_url_input)
-                        .desired_width(260.0)
-                        .hint_text("Optional image URL for Copy BBCode (https://...)"),
+                        .desired_width(270.0)
+                        .hint_text("https://... (loads on demand & enables Copy BBCode)"),
                 );
             });
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Choose PNG or SVG...").clicked() {
+                if ui.button("Or Choose Local PNG/SVG...").clicked() {
                     if let Some(path) = rfd::FileDialog::new()
                         .set_title("Choose Preset Image (PNG or SVG)")
                         .add_filter("PNG or SVG Images", &["png", "svg"])
@@ -577,19 +515,22 @@ pub fn render_visualiser_settings_tab(
                         .and_then(|s| s.to_str())
                         .unwrap_or("Selected file");
                     ui.label(RichText::new(fname).small().color(palette.accent_hover));
+                    if ui.small_button("×").on_hover_text("Clear local file").clicked() {
+                        draft.picked_path = None;
+                    }
                 } else {
                     ui.label(
-                        RichText::new("No file selected")
+                        RichText::new("Optional if Image URL is set")
                             .small()
                             .color(palette.text_muted),
                     );
                 }
             });
 
-            // Live preview thumbnail if a file is chosen
+            // Live preview thumbnail if a local file is chosen
             if let Some(ref p) = draft.picked_path {
                 ui.add_space(6.0);
-                if let Some((tex, aspect)) = get_or_load_custom_preset_texture(ui.ctx(), p) {
+                if let Some((tex, aspect)) = get_or_load_local_preview(ui.ctx(), p) {
                     let prev_h = 64.0_f32;
                     let prev_w = (prev_h * aspect).clamp(16.0, 120.0);
                     egui::Frame::new()
@@ -629,6 +570,21 @@ pub fn render_visualiser_settings_tab(
                 {
                     let name = draft.name.trim().to_string();
                     let parsed_h = draft.height_str.trim().parse::<f64>().ok();
+                    let url_trimmed = draft.source_url_input.trim();
+                    let valid_url = if url_trimmed.is_empty() {
+                        None
+                    } else if url_trimmed.starts_with("http://")
+                        || url_trimmed.starts_with("https://")
+                    {
+                        Some(url_trimmed.to_string())
+                    } else {
+                        draft.status = Some((
+                            "Image URL must start with http:// or https://.".into(),
+                            true,
+                        ));
+                        return;
+                    };
+
                     if name.is_empty() {
                         draft.status = Some(("Please enter a preset name.".into(), true));
                     } else if parsed_h.map(|v| !v.is_finite() || v <= 0.0).unwrap_or(true) {
@@ -638,20 +594,12 @@ pub fn render_visualiser_settings_tab(
                         let height_cm = draft.unit.to_cm(parsed_h.unwrap()).max(0.1);
                         match import_preset_image(src) {
                             Ok((id, dest)) => {
-                                let source_url = {
-                                    let t = draft.source_url_input.trim();
-                                    if t.is_empty() {
-                                        None
-                                    } else {
-                                        Some(t.to_string())
-                                    }
-                                };
                                 general.custom_visualiser_presets.push(CustomVisualiserPreset {
                                     id,
                                     name: name.clone(),
                                     height_cm,
                                     image_path: dest,
-                                    source_url,
+                                    source_url: valid_url,
                                 });
                                 actions.push(ModalAction::SaveGeneralSettings);
                                 draft.name.clear();
@@ -664,8 +612,24 @@ pub fn render_visualiser_settings_tab(
                                 draft.status = Some((e, true));
                             }
                         }
+                    } else if let Some(url) = valid_url {
+                        let height_cm = draft.unit.to_cm(parsed_h.unwrap()).max(0.1);
+                        general.custom_visualiser_presets.push(CustomVisualiserPreset {
+                            id: Uuid::new_v4().to_string(),
+                            name: name.clone(),
+                            height_cm,
+                            image_path: PathBuf::new(),
+                            source_url: Some(url),
+                        });
+                        actions.push(ModalAction::SaveGeneralSettings);
+                        draft.name.clear();
+                        draft.source_url_input.clear();
+                        draft.status = Some((format!("Added URL preset \"{name}\"."), false));
                     } else {
-                        draft.status = Some(("Please choose a PNG or SVG file.".into(), true));
+                        draft.status = Some((
+                            "Please enter an Image URL or choose a PNG/SVG file.".into(),
+                            true,
+                        ));
                     }
                 }
 
@@ -699,6 +663,7 @@ pub fn render_visualiser_settings_tab(
         );
     } else {
         let mut remove_idx: Option<usize> = None;
+        let mut update_url: Option<(usize, Option<String>)> = None;
         for (idx, preset) in general.custom_visualiser_presets.iter().enumerate() {
             egui::Frame::new()
                 .fill(palette.panel_bg)
@@ -707,7 +672,7 @@ pub fn render_visualiser_settings_tab(
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        // Thumbnail box on white backdrop
+                        // Thumbnail box on white backdrop (loaded on demand)
                         let box_size = Vec2::new(40.0, 40.0);
                         let (thumb_rect, _) =
                             ui.allocate_exact_size(box_size, egui::Sense::hover());
@@ -716,23 +681,27 @@ pub fn render_visualiser_settings_tab(
                             4.0,
                             Color32::from_rgb(250, 250, 252),
                         );
-                        if let Some((tex, aspect)) =
-                            get_or_load_custom_preset_texture(ui.ctx(), &preset.image_path)
-                        {
-                            let inner = thumb_rect.shrink(3.0);
-                            let (dw, dh) = if aspect >= 1.0 {
-                                (inner.width(), inner.width() / aspect)
-                            } else {
-                                (inner.height() * aspect, inner.height())
-                            };
-                            let img_rect =
-                                Rect::from_center_size(inner.center(), Vec2::new(dw, dh));
-                            ui.painter().image(
-                                tex.id(),
-                                img_rect,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
+                        match get_or_load_preset(ui.ctx(), preset) {
+                            PresetTexLookup::Ready(tex, aspect) => {
+                                let inner = thumb_rect.shrink(3.0);
+                                let (dw, dh) = if aspect >= 1.0 {
+                                    (inner.width(), inner.width() / aspect)
+                                } else {
+                                    (inner.height() * aspect, inner.height())
+                                };
+                                let img_rect =
+                                    Rect::from_center_size(inner.center(), Vec2::new(dw, dh));
+                                ui.painter().image(
+                                    tex.id(),
+                                    img_rect,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            }
+                            PresetTexLookup::Loading => {
+                                ui.put(thumb_rect, egui::Spinner::new().size(16.0));
+                            }
+                            PresetTexLookup::Unavailable => {}
                         }
 
                         ui.add_space(6.0);
@@ -742,12 +711,16 @@ pub fn render_visualiser_settings_tab(
                                     .family(bold_font_family())
                                     .color(palette.text_primary),
                             );
-                            let ext_badge = preset
-                                .image_path
-                                .extension()
-                                .and_then(|e| e.to_str())
-                                .unwrap_or("img")
-                                .to_ascii_uppercase();
+                            let source_badge = if preset.image_path.as_os_str().is_empty() {
+                                "URL".to_string()
+                            } else {
+                                preset
+                                    .image_path
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .unwrap_or("IMG")
+                                    .to_ascii_uppercase()
+                            };
                             let inches = preset.height_cm / 2.54;
                             let imp = if inches >= 12.0 {
                                 let ft = (inches / 12.0).floor() as u64;
@@ -758,7 +731,7 @@ pub fn render_visualiser_settings_tab(
                             };
                             ui.label(
                                 RichText::new(format!(
-                                    "{:.1} cm ({imp}) • {ext_badge}",
+                                    "{:.1} cm ({imp}) • {source_badge}",
                                     preset.height_cm
                                 ))
                                 .small()
@@ -780,34 +753,86 @@ pub fn render_visualiser_settings_tab(
                             {
                                 remove_idx = Some(idx);
                             }
-                            let (bb, has_url) = format_preset_bbcode(preset);
-                            let tip = if has_url {
-                                format!("Copy BBCode to share: {bb}")
-                            } else {
-                                format!("Copy BBCode template (replace IMAGE_URL): {bb}")
+                            let bb_opt = format_preset_bbcode(preset);
+                            let has_url = bb_opt.is_some();
+                            let tip = match &bb_opt {
+                                Some(bb) => format!("Copy BBCode to share: {bb}"),
+                                None => "Set an Image URL below to copy shareable BBCode."
+                                    .to_string(),
                             };
-                            if ui.small_button("Copy BBCode").on_hover_text(tip).clicked() {
-                                ui.ctx().copy_text(bb);
-                                modals.vis_preset_draft.status = Some((
-                                    if has_url {
-                                        format!("Copied BBCode for \"{}\".", preset.name)
-                                    } else {
-                                        format!(
-                                            "Copied BBCode template for \"{}\" (replace IMAGE_URL).",
-                                            preset.name
-                                        )
-                                    },
-                                    false,
-                                ));
+                            if ui
+                                .add_enabled(has_url, egui::Button::new(RichText::new("Copy BBCode").small()))
+                                .on_hover_text(tip)
+                                .on_disabled_hover_text(
+                                    "Set an Image URL below to copy shareable BBCode.",
+                                )
+                                .clicked()
+                            {
+                                if let Some(bb) = bb_opt {
+                                    ui.ctx().copy_text(bb);
+                                    modals.vis_preset_draft.status = Some((
+                                        format!("Copied BBCode for \"{}\".", preset.name),
+                                        false,
+                                    ));
+                                }
                             }
                         });
+                    });
+
+                    // Inline editable Image URL row so older presets or local presets can save their URL
+                    ui.add_space(4.0);
+                    let edit_buf = modals
+                        .vis_preset_draft
+                        .editing_urls
+                        .entry(preset.id.clone())
+                        .or_insert_with(|| preset.source_url.clone().unwrap_or_default());
+                    let saved_url = preset.source_url.as_deref().unwrap_or("");
+                    let is_dirty = edit_buf.trim() != saved_url;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("URL:").small().color(palette.text_muted));
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(edit_buf)
+                                .desired_width((ui.available_width() - 78.0).max(120.0))
+                                .hint_text("https://... (required for Copy BBCode)"),
+                        );
+                        let enter_pressed =
+                            resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (is_dirty && ui.small_button("Save URL").clicked())
+                            || (is_dirty && enter_pressed)
+                        {
+                            let t = edit_buf.trim();
+                            if t.is_empty() {
+                                update_url = Some((idx, None));
+                            } else if t.starts_with("http://") || t.starts_with("https://") {
+                                update_url = Some((idx, Some(t.to_string())));
+                            } else {
+                                modals.vis_preset_draft.status = Some((
+                                    "Image URL must start with http:// or https://.".into(),
+                                    true,
+                                ));
+                            }
+                        }
                     });
                 });
             ui.add_space(4.0);
         }
 
+        if let Some((idx, new_url)) = update_url {
+            if let Some(preset) = general.custom_visualiser_presets.get_mut(idx) {
+                let id = preset.id.clone();
+                let name = preset.name.clone();
+                preset.source_url = new_url;
+                invalidate_preset_texture(ui.ctx(), &id);
+                actions.push(ModalAction::SaveGeneralSettings);
+                modals.vis_preset_draft.status =
+                    Some((format!("Updated Image URL for \"{name}\"."), false));
+            }
+        }
+
         if let Some(idx) = remove_idx {
             let removed = general.custom_visualiser_presets.remove(idx);
+            modals.vis_preset_draft.editing_urls.remove(&removed.id);
+            invalidate_preset_texture(ui.ctx(), &removed.id);
             delete_preset_file_if_managed(&removed.image_path);
             actions.push(ModalAction::SaveGeneralSettings);
         }
@@ -852,5 +877,29 @@ mod tests {
         let rect = Rect::from_min_max(Pos2::new(10.0, 5.0), Pos2::new(40.0, 25.0));
         let cropped = crop_color_image(&full, rect, 2.0).expect("should crop");
         assert_eq!(cropped.size, [60, 40]);
+    }
+
+    #[test]
+    fn test_format_preset_bbcode_uses_saved_url_and_rejects_missing_url() {
+        let with_url = CustomVisualiserPreset {
+            id: "1".into(),
+            name: "Tall".into(),
+            height_cm: 259.0,
+            image_path: PathBuf::new(),
+            source_url: Some("https://iili.io/example.webp".into()),
+        };
+        assert_eq!(
+            format_preset_bbcode(&with_url).as_deref(),
+            Some("[url=https://iili.io/example.webp]Visualiser: 2m59cm[/url]")
+        );
+
+        let without_url = CustomVisualiserPreset {
+            id: "2".into(),
+            name: "LocalOnly".into(),
+            height_cm: 259.0,
+            image_path: PathBuf::from("/tmp/local.png"),
+            source_url: None,
+        };
+        assert_eq!(format_preset_bbcode(&without_url), None);
     }
 }
