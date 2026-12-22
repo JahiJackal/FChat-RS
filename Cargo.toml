@@ -38,7 +38,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rodio = { version = "0.20", default-features = false, features = ["wav", "vorbis"] }
 notify-rust = "4"
 open = "5"
-keyring = { version = "3", features = ["linux-native"] }
+keyring = "3"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }

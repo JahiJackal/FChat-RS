@@ -21,12 +21,14 @@ pub enum InstallTarget {
     LinuxAppImage(PathBuf),
     /// Running on Windows (`feather.exe` replaced from the release `.zip`).
     WindowsZipExe(PathBuf),
+    /// Running from a macOS `.app` bundle (`Feather.app` replaced from the release `.zip`).
+    MacOsAppBundle(PathBuf),
 }
 
 impl InstallTarget {
     pub fn relaunch_path(&self) -> PathBuf {
         match self {
-            Self::LinuxAppImage(p) | Self::WindowsZipExe(p) => p.clone(),
+            Self::LinuxAppImage(p) | Self::WindowsZipExe(p) | Self::MacOsAppBundle(p) => p.clone(),
         }
     }
 }
@@ -62,7 +64,26 @@ pub fn detect_install_target(rel: &ReleaseInfo) -> Option<(InstallTarget, Releas
         Some((InstallTarget::WindowsZipExe(exe_path), asset))
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
+    {
+        let exe_path = std::env::current_exe().ok()?;
+        // Resolve `.../Feather.app/Contents/MacOS/feather` -> `.../Feather.app`
+        let app_bundle = exe_path
+            .ancestors()
+            .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))?
+            .to_path_buf();
+        let asset = rel
+            .assets
+            .iter()
+            .find(|a| {
+                let low = a.name.to_ascii_lowercase();
+                low.contains("macos") && low.ends_with(".zip")
+            })?
+            .clone();
+        Some((InstallTarget::MacOsAppBundle(app_bundle), asset))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         let _ = rel;
         None
@@ -314,11 +335,76 @@ fn apply_binary_swap(target: &InstallTarget, downloaded: &[u8]) -> Result<(), St
             }
             Ok(())
         }
+        InstallTarget::MacOsAppBundle(app_path) => {
+            let parent = app_path
+                .parent()
+                .ok_or_else(|| "Invalid macOS .app path.".to_string())?;
+            let stage_dir = parent.join(format!(".feather-update-{}", uuid::Uuid::new_v4().simple()));
+            fs::create_dir_all(&stage_dir)
+                .map_err(|e| format!("Failed creating staging directory: {e}"))?;
+            let zip_path = stage_dir.join("update.zip");
+            fs::write(&zip_path, downloaded)
+                .map_err(|e| format!("Failed writing update ZIP: {e}"))?;
+
+            let unpack = std::process::Command::new("ditto")
+                .args(["-x", "-k"])
+                .arg(&zip_path)
+                .arg(&stage_dir)
+                .status()
+                .map_err(|e| format!("Failed launching ditto to unpack update: {e}"))?;
+            if !unpack.success() {
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err("Failed unpacking macOS update archive.".into());
+            }
+
+            let new_app = fs::read_dir(&stage_dir)
+                .ok()
+                .and_then(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
+                })
+                .ok_or_else(|| {
+                    let _ = fs::remove_dir_all(&stage_dir);
+                    "Could not find Feather.app inside update archive.".to_string()
+                })?;
+
+            let old_app = parent.join(format!(
+                ".{}.old",
+                app_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Feather.app")
+            ));
+            if old_app.exists() {
+                let _ = fs::remove_dir_all(&old_app);
+            }
+            fs::rename(app_path, &old_app)
+                .map_err(|e| format!("Failed moving current Feather.app aside: {e}"))?;
+            if let Err(e) = fs::rename(&new_app, app_path) {
+                let _ = fs::rename(&old_app, app_path);
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err(format!("Failed installing new Feather.app: {e}"));
+            }
+            let _ = fs::remove_dir_all(&old_app);
+            let _ = fs::remove_dir_all(&stage_dir);
+            Ok(())
+        }
     }
 }
 
 /// Spawn the newly installed binary detached so the current process can exit cleanly.
 pub fn relaunch_binary(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if path.extension().and_then(|e| e.to_str()) == Some("app") {
+        return std::process::Command::new("open")
+            .arg("-n")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to relaunch {}: {e}", path.display()));
+    }
+
     std::process::Command::new(path)
         .spawn()
         .map(|_| ())

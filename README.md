@@ -7,6 +7,9 @@ My own F-Chat desktop client, made by using [Horizon](https://github.com/Fchat-H
 Grab the latest prebuilt binary from the [GitHub Releases](https://github.com/JahiJackal/Feather/releases/latest) page:
 - **Linux**: `Feather-<version>-x86_64.AppImage`
 - **Windows**: `Feather-<version>-windows-x86_64.zip`
+- **macOS (Apple Silicon & Intel)**: `Feather-<version>-macos-universal.zip`
+
+> **macOS note**: Feather is ad-hoc signed (not notarized with a paid Apple Developer ID). On first launch after moving `Feather.app` to `/Applications`, if macOS Gatekeeper blocks it, run `xattr -cr /Applications/Feather.app` in Terminal or allow it in **System Settings → Privacy & Security**.
 
 ## Features
 
@@ -34,6 +37,7 @@ Installs `feather` to `~/.local/bin/feather`, icons to `~/.local/share/icons/hic
 Pushing a tag such as `v0.1.0` automatically triggers the GitHub Actions Release workflow to build and publish:
 - **Linux**: `Feather-<version>-x86_64.AppImage`
 - **Windows**: `Feather-<version>-windows-x86_64.zip`
+- **macOS**: `Feather-<version>-macos-universal.zip`
 
 ## Contributing
 
