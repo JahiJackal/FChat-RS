@@ -166,7 +166,8 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             VERSION="${{ github.event.inputs.tag }}"
           fi
-          CLEAN_VER="${VERSION#v}"
+          CLEAN_VER="$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,2}')"
+          CLEAN_VER="${CLEAN_VER:-0.0.0}"
 
           rm -rf Feather.app Feather.iconset
           mkdir -p Feather.app/Contents/MacOS Feather.app/Contents/Resources
