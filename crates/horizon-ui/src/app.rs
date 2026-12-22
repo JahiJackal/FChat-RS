@@ -2106,7 +2106,7 @@ impl eframe::App for HorizonApp {
         let mut open_import_req = false;
         let mut add_tab_req = false;
 
-        egui::TopBottomPanel::top("horizon_tab_bar")
+        let tab_bar_bottom = egui::TopBottomPanel::top("horizon_tab_bar")
             .exact_height(38.0)
             .frame(
                 egui::Frame::new()
@@ -2326,7 +2326,11 @@ impl eframe::App for HorizonApp {
                         }
                     });
                 });
-            });
+            })
+            .response
+            .rect
+            .max
+            .y;
 
         if let Some(idx) = close_tab_req {
             self.close_tab(idx);
@@ -2416,6 +2420,28 @@ impl eframe::App for HorizonApp {
                 );
                 pending_actions.extend(acts);
                 logout_to_chars = do_logout;
+
+                if sess.status != ConnectionStatus::Connected {
+                    let screen = ctx.screen_rect();
+                    let overlay_rect = egui::Rect::from_min_max(
+                        egui::pos2(screen.min.x, tab_bar_bottom),
+                        screen.max,
+                    );
+                    match crate::chat::connecting_overlay::render_connection_overlay(
+                        ctx,
+                        overlay_rect,
+                        sess,
+                        &palette,
+                    ) {
+                        crate::chat::connecting_overlay::ConnectionOverlayAction::RetryNow => {
+                            sess.connect(self.rt.handle(), self.api.clone());
+                        }
+                        crate::chat::connecting_overlay::ConnectionOverlayAction::BackToCharacters => {
+                            logout_to_chars = true;
+                        }
+                        crate::chat::connecting_overlay::ConnectionOverlayAction::None => {}
+                    }
+                }
             }
         }
 

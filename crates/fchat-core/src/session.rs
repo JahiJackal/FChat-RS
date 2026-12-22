@@ -67,6 +67,8 @@ pub struct ChatSession {
     pub own_character: String,
     pub host: String,
     pub status: ConnectionStatus,
+    pub reconnect_at: Option<Instant>,
+    pub last_connection_error: Option<String>,
     pub vars: ServerVars,
     pub online_count: u64,
     /// Cross-tab shared online character table and bounded `user_ads` cache.
@@ -133,6 +135,8 @@ impl ChatSession {
             own_character: own_character.clone(),
             host,
             status: ConnectionStatus::Disconnected,
+            reconnect_at: None,
+            last_connection_error: None,
             vars: ServerVars::default(),
             online_count: 0,
             shared,
@@ -194,6 +198,19 @@ impl ChatSession {
             .save_character(&self.own_character, &self.char_settings);
     }
 
+    /// Seconds remaining until the next automatic reconnect attempt (0 if not waiting).
+    pub fn reconnect_remaining_secs(&self) -> u64 {
+        let Some(at) = self.reconnect_at else {
+            return 0;
+        };
+        let rem = at.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            0
+        } else {
+            rem.as_secs() + u64::from(rem.subsec_nanos() > 0)
+        }
+    }
+
     /// Connect this character tab to F-Chat using the shared `ApiClient` & Tokio runtime.
     pub fn connect(&mut self, rt: &tokio::runtime::Handle, api: ApiClient) {
         self.disconnect();
@@ -202,6 +219,8 @@ impl ChatSession {
         self.ws_tx = Some(ctrl_tx);
         self.ws_rx = Some(evt_rx);
         self.status = ConnectionStatus::Connecting;
+        self.reconnect_at = None;
+        self.last_connection_error = None;
 
         let account = self.account.clone();
         let password = self.password.clone();
@@ -1218,18 +1237,26 @@ impl ChatSession {
                     );
                 }
                 if let ConnectionStatus::Reconnecting { attempt, wait_secs } = &new_status {
+                    self.reconnect_at = Some(Instant::now() + Duration::from_secs(*wait_secs));
                     self.add_console_event(
                         format!("Reconnecting (attempt {attempt}) in {wait_secs}s..."),
                         true,
                         general,
                     );
+                } else {
+                    self.reconnect_at = None;
+                }
+                if new_status == ConnectionStatus::Connected {
+                    self.last_connection_error = None;
                 }
                 if let ConnectionStatus::FatalError(err) = &new_status {
+                    self.last_connection_error = Some(err.clone());
                     self.add_console_event(format!("Fatal connection error: {err}"), true, general);
                 }
                 self.status = new_status;
             }
             WsEvent::TransportError(err) => {
+                self.last_connection_error = Some(err.clone());
                 self.add_console_event(format!("Connection error: {err}"), true, general);
             }
             WsEvent::FriendsLoaded(pairs) => {
