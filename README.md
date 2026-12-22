@@ -1,20 +1,19 @@
 # Feather
 
-A lightweight, native Rust F-Chat desktop client inspired by [Horizon](https://github.com/Fchat-Horizon/Horizon), built with `egui`/`eframe` and `tokio` — zero Electron overhead.
+My own F-Chat desktop client, made by using [Horizon](https://github.com/Fchat-Horizon/Horizon) code as a basis to build Rust code. Feather uses native code to reduce RAM usage.
+
+## Download
+
+Grab the latest prebuilt binary from the [GitHub Releases](https://github.com/JahiJackal/Feather/releases/latest) page:
+- **Linux**: `Feather-<version>-x86_64.AppImage`
+- **Windows**: `Feather-<version>-windows-x86_64.zip`
 
 ## Features
 
-- **Native Rust performance**: Low RAM footprint, instant startup, zero Electron overhead.
-- **Full F-Chat 2.0 protocol**: Multi-character tabs (up to 3), official & private channels, DMs, typing indicators, auto-reconnect, slash commands, RP Ad Center & Auto-Ad Launcher.
-- **Horizon compatibility**:
-  - Byte-for-byte compatible binary chat logs (`<key>` + `<key>.idx`) and Horizon `.zip` backup importer.
-  - **Horizon / Rising custom portraits** (`[url=...]Horizon Portrait[/url]`, supporting images, GIFs, and looping videos).
-  - Automatic EIcon index download, disk cache, and hourly delta refresh.
-  - BBCode editor with Horizon keyboard shortcuts (including `Ctrl+D` color autocomplete) and auto-URL paste wrapping.
-- **Rich media & profiles**:
-  - Inline DM image/video embeds & hover previews for chat links (PNG/JPG/GIF/WebP, MP4/WebM via `ffmpeg`, Twitter/X, Redgifs, Imgur, YouTube, e621).
-  - Two-tier (LRU RAM + persistent disk) profile picture cache with stale-while-revalidate.
-  - Full profile viewer with 4-column expandable kink cards, 3-mode gallery with full-res hover & lightbox, friend requests, and F-List memos.
+- **Native Rust performance**: Much lower RAM usage — a single character in Horizon and F-Chat 3.0 already uses more RAM than 3 characters in Feather.
+- **Horizon compatibility**: Backups from Horizon are compatible with Feather in both directions, so you can take your logs back and forth and keep most of your settings intact. Ads, pinned eicons, and pinned channels all come across cleanly.
+- **Conversation Embeds**: In conversations with friends and bookmarks, media gets embedded directly into chat, like a modern chat app.
+- **Quality of Life**: Small features like **Vanish** and **Mark** allow you to hide users across all your characters, or add bold reminders and emojis to people's names.
 
 ## Building from Source
 

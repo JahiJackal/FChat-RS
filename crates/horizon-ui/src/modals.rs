@@ -2389,13 +2389,13 @@ fn show_user_menu(
                         {
                             let cur_prefix = general.character_prefix(&target);
                             let prefix_btn_lbl = match cur_prefix {
-                                Some(p) => format!("🏷 Edit Prefix ({p})"),
-                                None => "🏷 Set Name Prefix...".to_string(),
+                                Some(p) => format!("🏷 Edit Mark ({p})"),
+                                None => "🏷 Mark this user...".to_string(),
                             };
                             if ui
                                 .add(egui::Button::new(prefix_btn_lbl).min_size(btn_size))
                                 .on_hover_text(
-                                    "Add or edit a bold prefix shown on this character's name everywhere across all your characters",
+                                    "Add or edit a bold prefix mark shown on this character's name everywhere across all your characters",
                                 )
                                 .clicked()
                             {

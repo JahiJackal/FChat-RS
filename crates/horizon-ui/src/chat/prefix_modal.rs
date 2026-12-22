@@ -56,7 +56,7 @@ pub fn show_character_prefix_modal(
     show_centered_modal(
         ctx,
         "edit_character_prefix",
-        format!("Name Prefix for {target}"),
+        format!("Mark {target}"),
         [480.0, 340.0],
         palette,
         &mut open,
@@ -71,7 +71,7 @@ pub fn show_character_prefix_modal(
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "Add a custom bold prefix to \"{target}\"'s name everywhere across all of your characters."
+                            "Add a bold prefix mark to \"{target}\"'s name everywhere across all of your characters."
                         ))
                         .color(palette.text_primary),
                     );
@@ -156,7 +156,7 @@ pub fn show_character_prefix_modal(
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Save Prefix")
+                            RichText::new("Save Mark")
                                 .family(bold_font_family())
                                 .color(Color32::WHITE),
                         )
@@ -171,7 +171,7 @@ pub fn show_character_prefix_modal(
                     && ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Clear Prefix").color(palette.danger),
+                                RichText::new("Clear Mark").color(palette.danger),
                             )
                             .corner_radius(CornerRadius::same(6)),
                         )

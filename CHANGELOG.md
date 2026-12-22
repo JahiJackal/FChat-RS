@@ -4,6 +4,38 @@ All notable changes to **Feather** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.1] - 2026-12-22
+
+### Added
+- **Vanish (`chat/vanish_modal.rs`)**:
+  - Right-click any character → **◌ Vanish this user** (with confirmation dialog) to softly hide their RP ads, online/member/friends list entries, and Character Search results across all characters without blocking them. Their PMs and public channel chat remain visible with a distinct `◌ ` symbol and dusty-violet name color.
+- **Mark / Global Bold Name Prefixes (`chat/prefix_modal.rs`, `theme.rs`)**:
+  - Right-click any character → **🏷 Mark this user...** to add a custom bold prefix (supporting Unicode text and emojis, stripping eicons) that appears before their name everywhere across all characters (chat, PM headers, sidebars, user lists, hover cards, profiles, guestbooks, search, logs, and `[user]` tags).
+- **Per-Character & Global EIcon Pinning (`chat/eicon_picker.rs`, `fchat-storage/src/backup.rs`)**:
+  - Right-clicking any eicon now offers both **Pin for this character** and **Pin for all characters**, with direct two-way Horizon backup import/export for per-character pins.
+- **New Themes (`theme.rs`, `fchat-storage/src/settings.rs`)**:
+  - Added **True Pure Dark** (true `#000000` OLED black backgrounds) and the full Catppuccin family: **Catppuccin Latte**, **Catppuccin Frappé**, and **Catppuccin Macchiato** alongside **Catppuccin Mocha**.
+- **Profile-Only BBCode Tags (`fchat-bbcode`, `bbcode_render.rs`)**:
+  - Implemented `[center]`, `[right]`, `[indent]`, `[collapse]`, and refined `[big]` (`1.45×`) for profiles while keeping chat messages left-aligned.
+
+### Changed
+- **In-Conversation Status Cards (`chat/status_card.rs`)**:
+  - Status changes, sign-ins, and sign-outs in conversations now render as distinct themed cards that cannot be mistaken for regular chat messages.
+- **Modernized Ad Center & Ad Launcher (`ads/`)**:
+  - Rebuilt the Ad Center and Ad Launcher with Feather's modern UI style, full BBCode formatting toolbar, live preview, and rendered BBCode ad cards.
+- **Centered Character Selection (`char_select.rs`)**:
+  - Centered the character selection grid inside a clean 75%-width card.
+
+### Fixed
+- **ShareX `.sxcu` Uploader (`uploader/sxcu.rs`, `uploader/mod.rs`)**:
+  - Added full `Body` mode support (`Binary`, `MultipartFormData`, `FormURLEncoded`, `JSON`, `None`), ShareX template variable expansion (`{filename}`, `$filename$`, `{filename_without_ext}`, `{ext}`, `{random:...}`, `{alphanumeric:N}`, `{hex:N}`, `{uuid}`, `{header:...}`, etc.), `Parameters` query params, custom `Content-Type` preservation, and unique clipboard filenames (`clipboard-<id>.<ext>`).
+- **Ad Center Card Buttons (`ads/center.rs`)**:
+  - Fixed click hit-testing so Duplicate and Delete buttons on individual ad cards respond reliably.
+- **Vanish & Mark Modal Sizing (`chat/vanish_modal.rs`, `chat/prefix_modal.rs`)**:
+  - Added generous dimensions and pinned footer buttons above a bounded scroll area so action buttons never clip at the bottom.
+
+---
+
 ## [0.9.0] - 2026-12-21
 
 ### Added
