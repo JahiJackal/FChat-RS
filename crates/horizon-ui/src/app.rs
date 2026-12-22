@@ -2902,64 +2902,6 @@ fn render_chat_view(
             ui.add_space(4.0);
             ui.separator();
 
-            // Compact global sidebar quick actions (always visible above scroll list)
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if header_icon_button(
-                    ui,
-                    IconKind::ArrowUpDown,
-                    None,
-                    false,
-                    None,
-                    palette.text_muted,
-                    palette.text_primary,
-                    palette.panel_bg,
-                    palette.accent,
-                    "Quick Jump (Ctrl+T)",
-                )
-                .clicked()
-                {
-                    modals.quick_jump_query.clear();
-                    modals.quick_jump_focus_req = true;
-                    modals.active = ActiveModal::QuickJump;
-                }
-                if header_icon_button(
-                    ui,
-                    IconKind::History,
-                    None,
-                    false,
-                    None,
-                    palette.text_muted,
-                    palette.text_primary,
-                    palette.panel_bg,
-                    palette.accent,
-                    "Recent Conversations (reopen previous PMs & channels)",
-                )
-                .clicked()
-                {
-                    modals.recent_tab = 0;
-                    modals.recent_filter.clear();
-                    modals.active = ActiveModal::RecentConversations;
-                }
-                if header_icon_button(
-                    ui,
-                    IconKind::CheckCheck,
-                    None,
-                    false,
-                    None,
-                    palette.text_muted,
-                    palette.text_primary,
-                    palette.panel_bg,
-                    palette.accent,
-                    "Mark All Read",
-                )
-                .clicked()
-                {
-                    sess.mark_all_read();
-                }
-            });
-            ui.add_space(2.0);
-
             ScrollArea::vertical()
                 .drag_to_scroll(false)
                 .show(ui, |ui| {
@@ -2979,46 +2921,122 @@ fn render_chat_view(
                     sess.select_conversation(CONSOLE_KEY);
                 }
 
-                ui.add_space(6.0);
-                // PMs Header (reserve right-side '+' button first so the label never touches or clips it)
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    if header_icon_button(
-                        ui,
-                        IconKind::Plus,
-                        None,
-                        false,
-                        None,
-                        palette.text_muted,
-                        palette.text_primary,
-                        palette.panel_bg,
-                        palette.accent,
-                        "New Private Message",
-                    )
-                    .clicked()
-                    {
-                        modals.active = ActiveModal::AddPmPartner;
-                    }
-                    let pm_count = sess.private_convs.len();
-                    let pm_title = if ui.available_width() < 126.0 {
-                        format!("PMs ({pm_count})")
-                    } else {
-                        format!("Private Messages ({pm_count})")
-                    };
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(pm_title)
-                                    .small()
-                                    .strong()
-                                    .color(palette.text_muted),
-                            )
-                            .truncate()
-                            .selectable(false),
+                ui.add_space(4.0);
+                // Centered, evenly spaced global sidebar actions (below Console, above Private Messages)
+                let bar_w = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(bar_w, 26.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let btn_w = 24.0_f32;
+                        let gap = 16.0_f32;
+                        let group_w = btn_w * 3.0 + gap * 2.0;
+                        let left_pad = ((bar_w - group_w) * 0.5).max(0.0);
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if left_pad > 0.0 {
+                            ui.add_space(left_pad);
+                        }
+                        ui.spacing_mut().item_spacing.x = gap;
+                        if header_icon_button(
+                            ui,
+                            IconKind::ArrowUpDown,
+                            None,
+                            false,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "Quick Jump (Ctrl+T)",
                         )
-                        .on_hover_text(format!("Private Messages ({pm_count})"));
-                    });
-                });
+                        .clicked()
+                        {
+                            modals.quick_jump_query.clear();
+                            modals.quick_jump_focus_req = true;
+                            modals.active = ActiveModal::QuickJump;
+                        }
+                        if header_icon_button(
+                            ui,
+                            IconKind::History,
+                            None,
+                            false,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "Recent Conversations (reopen previous PMs & channels)",
+                        )
+                        .clicked()
+                        {
+                            modals.recent_tab = 0;
+                            modals.recent_filter.clear();
+                            modals.active = ActiveModal::RecentConversations;
+                        }
+                        if header_icon_button(
+                            ui,
+                            IconKind::CheckCheck,
+                            None,
+                            false,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "Mark All Read",
+                        )
+                        .clicked()
+                        {
+                            sess.mark_all_read();
+                        }
+                    },
+                );
+
+                ui.add_space(4.0);
+                // PMs Header (fixed single-row height; reserves '+' button first so label never touches it)
+                let pm_hdr_w = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(pm_hdr_w, 22.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if header_icon_button(
+                            ui,
+                            IconKind::Plus,
+                            None,
+                            false,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "New Private Message",
+                        )
+                        .clicked()
+                        {
+                            modals.active = ActiveModal::AddPmPartner;
+                        }
+                        let pm_count = sess.private_convs.len();
+                        let pm_title = if ui.available_width() < 126.0 {
+                            format!("PMs ({pm_count})")
+                        } else {
+                            format!("Private Messages ({pm_count})")
+                        };
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(pm_title)
+                                        .small()
+                                        .strong()
+                                        .color(palette.text_muted),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            )
+                            .on_hover_text(format!("Private Messages ({pm_count})"));
+                        });
+                    },
+                );
 
                 let mut select_key: Option<String> = None;
                 let mut close_key: Option<String> = None;
@@ -3063,58 +3081,63 @@ fn render_chat_view(
                 drop(chars_pm);
 
                 ui.add_space(8.0);
-                // Channels Header (reserve right-side buttons first so the label never touches or clips them)
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    if header_icon_button(
-                        ui,
-                        IconKind::Plus,
-                        None,
-                        false,
-                        None,
-                        palette.text_muted,
-                        palette.text_primary,
-                        palette.panel_bg,
-                        palette.accent,
-                        "Browse / Join Channels",
-                    )
-                    .clicked()
-                    {
-                        sess.send_protocol(ClientCommand::Cha);
-                        sess.send_protocol(ClientCommand::Ors);
-                        modals.active = ActiveModal::ChannelBrowser;
-                    }
-                    if header_icon_button(
-                        ui,
-                        IconKind::FolderPlus,
-                        None,
-                        *show_new_group_input,
-                        None,
-                        palette.text_muted,
-                        palette.text_primary,
-                        palette.panel_bg,
-                        palette.accent,
-                        "Create Channel Group",
-                    )
-                    .clicked()
-                    {
-                        *show_new_group_input = !*show_new_group_input;
-                    }
-                    let ch_count = sess.channel_convs.len();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("Channels ({ch_count})"))
-                                    .small()
-                                    .strong()
-                                    .color(palette.text_muted),
-                            )
-                            .truncate()
-                            .selectable(false),
+                // Channels Header (fixed single-row height; reserves buttons first so label never touches them)
+                let ch_hdr_w = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ch_hdr_w, 22.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if header_icon_button(
+                            ui,
+                            IconKind::Plus,
+                            None,
+                            false,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "Browse / Join Channels",
                         )
-                        .on_hover_text(format!("Channels ({ch_count})"));
-                    });
-                });
+                        .clicked()
+                        {
+                            sess.send_protocol(ClientCommand::Cha);
+                            sess.send_protocol(ClientCommand::Ors);
+                            modals.active = ActiveModal::ChannelBrowser;
+                        }
+                        if header_icon_button(
+                            ui,
+                            IconKind::FolderPlus,
+                            None,
+                            *show_new_group_input,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "Create Channel Group",
+                        )
+                        .clicked()
+                        {
+                            *show_new_group_input = !*show_new_group_input;
+                        }
+                        let ch_count = sess.channel_convs.len();
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("Channels ({ch_count})"))
+                                        .small()
+                                        .strong()
+                                        .color(palette.text_muted),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            )
+                            .on_hover_text(format!("Channels ({ch_count})"));
+                        });
+                    },
+                );
 
                 if *show_new_group_input {
                     ui.horizontal(|ui| {
