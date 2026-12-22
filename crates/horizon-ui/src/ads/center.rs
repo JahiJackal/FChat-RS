@@ -355,6 +355,7 @@ pub fn show_ad_center(
                                                             inlines: None,
                                                             underline_users: false,
                                                             pinned_eicons: &general.pinned_eicons,
+                                                            char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                                         };
                                                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                                             forward_bbcode_action(act, actions);
@@ -638,6 +639,7 @@ pub fn show_ad_center(
                                                             inlines: None,
                                                             underline_users: false,
                                                             pinned_eicons: &general.pinned_eicons,
+                                                            char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                                         };
                                                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                                             forward_bbcode_action(act, actions);

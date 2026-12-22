@@ -60,7 +60,9 @@ fn push_gb_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::JoinChannel(c) => actions.push(ModalAction::JoinChannel(c)),
         BBCodeAction::OpenUrl(u) => actions.push(ModalAction::OpenUrl(u)),
         BBCodeAction::OpenMediaLightbox(u) => actions.push(ModalAction::OpenMediaLightbox(u)),
-        BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
+        BBCodeAction::TogglePinEIcon { name, global } => {
+            actions.push(ModalAction::TogglePinEIcon { name, global })
+        }
         BBCodeAction::VisualizeMeasurement {
             label,
             cm,
@@ -330,6 +332,9 @@ pub fn render_guestbook_tab(
                     inlines: Some(&prof.inlines),
                     underline_users: true,
                     pinned_eicons: &general.pinned_eicons,
+                    char_pinned_eicons: session
+                        .map(|s| s.char_settings.favorite_eicons.as_slice())
+                        .unwrap_or(&[]),
                 };
                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                     push_gb_bbcode_action(act, actions);
@@ -378,6 +383,9 @@ pub fn render_guestbook_tab(
                                 inlines: Some(&prof.inlines),
                                 underline_users: true,
                                 pinned_eicons: &general.pinned_eicons,
+                    char_pinned_eicons: session
+                        .map(|s| s.char_settings.favorite_eicons.as_slice())
+                        .unwrap_or(&[]),
                             };
                             if let Some(act) = render_bbcode(ui, &rep_nodes, &mut rep_rctx) {
                                 push_gb_bbcode_action(act, actions);

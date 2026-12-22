@@ -1202,8 +1202,14 @@ pub fn export_backup(
                         wrote_pinned = true;
                         ch_had_data = true;
                     }
-                    if !cs.favorite_eicons.is_empty() {
-                        if let Ok(b) = serde_json::to_vec_pretty(&cs.favorite_eicons) {
+                    let mut exported_eicons = cs.favorite_eicons.clone();
+                    for g in &general.pinned_eicons {
+                        if !exported_eicons.iter().any(|x| x.eq_ignore_ascii_case(g)) {
+                            exported_eicons.push(g.clone());
+                        }
+                    }
+                    if !exported_eicons.is_empty() {
+                        if let Ok(b) = serde_json::to_vec_pretty(&exported_eicons) {
                             zw.start_file(
                                 format!("characters/{ch}/settings/favoriteEIcons"),
                                 zip_opts,

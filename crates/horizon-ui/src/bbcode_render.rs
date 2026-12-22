@@ -19,7 +19,10 @@ pub enum BBCodeAction {
     JoinChannel(String),
     OpenUrl(String),
     OpenMediaLightbox(String),
-    TogglePinEIcon(String),
+    TogglePinEIcon {
+        name: String,
+        global: bool,
+    },
     VisualizeMeasurement {
         label: String,
         cm: f64,
@@ -46,6 +49,7 @@ pub struct BBCodeRenderCtx<'a> {
     pub underline_users: bool,
     /// Currently pinned eicons (for right-click Pin / Unpin on any `[eicon]`).
     pub pinned_eicons: &'a [String],
+    pub char_pinned_eicons: &'a [String],
 }
 
 /// Extract all unique URLs from a parsed BBCode AST (preserving order).
@@ -1114,21 +1118,41 @@ fn render_widget_node(
                     rect: resp.rect,
                     bbcode: format!("[eicon]{name}[/eicon]"),
                 });
-                let is_pinned = rctx
+                let is_char_pinned = rctx
+                    .char_pinned_eicons
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(name));
+                let is_global_pinned = rctx
                     .pinned_eicons
                     .iter()
                     .any(|p| p.eq_ignore_ascii_case(name));
                 let scope_id = rctx.scope_id;
                 resp.context_menu(|ui| {
-                    let pin_label = if is_pinned {
-                        format!("📌 Unpin :{name}:")
+                    let char_pin_label = if is_char_pinned {
+                        format!("📌 Unpin {name} for this character")
                     } else {
-                        format!("📌 Pin :{name}:")
+                        format!("📌 Pin {name} for this character")
                     };
-                    if ui.button(pin_label).clicked() {
-                        *action = Some(BBCodeAction::TogglePinEIcon(name.clone()));
+                    if ui.button(char_pin_label).clicked() {
+                        *action = Some(BBCodeAction::TogglePinEIcon {
+                            name: name.clone(),
+                            global: false,
+                        });
                         ui.close_menu();
                     }
+                    let global_pin_label = if is_global_pinned {
+                        format!("🌐 Unpin {name} for all characters")
+                    } else {
+                        format!("🌐 Pin {name} for all characters")
+                    };
+                    if ui.button(global_pin_label).clicked() {
+                        *action = Some(BBCodeAction::TogglePinEIcon {
+                            name: name.clone(),
+                            global: true,
+                        });
+                        ui.close_menu();
+                    }
+                    ui.separator();
                     if ui.button(format!("📋 Copy [eicon]{name}[/eicon]")).clicked() {
                         ui.ctx().copy_text(format!("[eicon]{name}[/eicon]"));
                         ui.close_menu();

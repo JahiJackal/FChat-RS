@@ -17,7 +17,9 @@ pub(crate) fn forward_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAc
         BBCodeAction::JoinChannel(ch) => actions.push(ModalAction::JoinChannel(ch)),
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
-        BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
+        BBCodeAction::TogglePinEIcon { name, global } => {
+            actions.push(ModalAction::TogglePinEIcon { name, global })
+        }
         BBCodeAction::VisualizeMeasurement {
             label,
             cm,

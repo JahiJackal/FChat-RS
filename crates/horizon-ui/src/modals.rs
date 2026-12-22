@@ -265,7 +265,10 @@ pub enum ModalAction {
     JoinChannel(String),
     OpenUrl(String),
     OpenMediaLightbox(String),
-    TogglePinEIcon(String),
+    TogglePinEIcon {
+        name: String,
+        global: bool,
+    },
     VisualizeMeasurement {
         label: String,
         cm: f64,
@@ -1406,6 +1409,10 @@ fn show_profile_viewer(
                         inlines: Some(&prof.inlines),
                         underline_users: true,
                         pinned_eicons: &general.pinned_eicons,
+                        char_pinned_eicons: session
+                            .as_deref()
+                            .map(|s| s.char_settings.favorite_eicons.as_slice())
+                            .unwrap_or(&[]),
                     };
                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                         match act {
@@ -1416,8 +1423,8 @@ fn show_profile_viewer(
                             BBCodeAction::OpenMediaLightbox(url) => {
                                 actions.push(ModalAction::OpenMediaLightbox(url))
                             }
-                            BBCodeAction::TogglePinEIcon(e) => {
-                                actions.push(ModalAction::TogglePinEIcon(e))
+                            BBCodeAction::TogglePinEIcon { name, global } => {
+                                actions.push(ModalAction::TogglePinEIcon { name, global })
                             }
                             BBCodeAction::VisualizeMeasurement {
                                 label,
@@ -2253,6 +2260,7 @@ fn show_user_menu(
                                     inlines: None,
                                     underline_users: true,
                                     pinned_eicons: &general.pinned_eicons,
+                                    char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                 };
                                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                     match act {
@@ -2263,8 +2271,11 @@ fn show_user_menu(
                                         BBCodeAction::OpenMediaLightbox(url) => {
                                             actions.push(ModalAction::OpenMediaLightbox(url))
                                         }
-                                        BBCodeAction::TogglePinEIcon(e) => {
-                                            actions.push(ModalAction::TogglePinEIcon(e))
+                                        BBCodeAction::TogglePinEIcon { name, global } => {
+                                            actions.push(ModalAction::TogglePinEIcon {
+                                                name,
+                                                global,
+                                            })
                                         }
                                         BBCodeAction::VisualizeMeasurement {
                                             label,
@@ -2886,6 +2897,7 @@ fn show_user_ads(
                                     inlines: None,
                                     underline_users: true,
                                     pinned_eicons: &general.pinned_eicons,
+                                    char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                 };
                                 if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                     match act {
@@ -2904,8 +2916,11 @@ fn show_user_ads(
                                         BBCodeAction::OpenMediaLightbox(url) => {
                                             actions.push(ModalAction::OpenMediaLightbox(url));
                                         }
-                                        BBCodeAction::TogglePinEIcon(e) => {
-                                            actions.push(ModalAction::TogglePinEIcon(e));
+                                        BBCodeAction::TogglePinEIcon { name, global } => {
+                                            actions.push(ModalAction::TogglePinEIcon {
+                                                name,
+                                                global,
+                                            });
                                         }
                                         BBCodeAction::VisualizeMeasurement {
                                             label,

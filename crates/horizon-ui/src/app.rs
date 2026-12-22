@@ -1229,18 +1229,35 @@ impl HorizonApp {
                     self.modals.media_lightbox_url = Some(url);
                     self.modals.media_lightbox_zoom = None;
                 }
-                ModalAction::TogglePinEIcon(name) => {
+                ModalAction::TogglePinEIcon { name, global } => {
                     let trimmed = name.trim().to_string();
                     if !trimmed.is_empty() {
-                        if let Some(pos) = self
-                            .general
-                            .pinned_eicons
-                            .iter()
-                            .position(|p| p.eq_ignore_ascii_case(&trimmed))
+                        if global {
+                            if let Some(pos) = self
+                                .general
+                                .pinned_eicons
+                                .iter()
+                                .position(|p| p.eq_ignore_ascii_case(&trimmed))
+                            {
+                                self.general.pinned_eicons.remove(pos);
+                            } else {
+                                self.general.pinned_eicons.push(trimmed);
+                            }
+                            self.settings_store.save_general(&self.general);
+                        } else if let Some(TabMode::Connected(sess)) =
+                            self.tabs.get_mut(self.active_tab_idx).map(|t| &mut t.mode)
                         {
-                            self.general.pinned_eicons.remove(pos);
-                        } else {
-                            self.general.pinned_eicons.push(trimmed);
+                            if let Some(pos) = sess
+                                .char_settings
+                                .favorite_eicons
+                                .iter()
+                                .position(|p| p.eq_ignore_ascii_case(&trimmed))
+                            {
+                                sess.char_settings.favorite_eicons.remove(pos);
+                            } else {
+                                sess.char_settings.favorite_eicons.push(trimmed);
+                            }
+                            sess.save_char_settings();
                         }
                     }
                 }
@@ -3550,6 +3567,7 @@ fn render_chat_view(
                                         inlines: Some(&prof.inlines),
                                         underline_users: true,
                                         pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, &mut actions);
@@ -3814,6 +3832,7 @@ fn render_chat_view(
                                                     inlines: None,
                                                     underline_users: true,
                                                     pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                                 };
                                                 if let Some(act) = render_bbcode(ui, &st_nodes, &mut rctx) {
                                                     push_bbcode_action(act, &mut actions);
@@ -4036,6 +4055,7 @@ fn render_chat_view(
                                         inlines: None,
                                         underline_users: true,
                                         pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, &mut actions);
@@ -4892,6 +4912,7 @@ fn render_chat_view(
                                 inlines: None,
                                 underline_users: true,
                                 pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                             };
                             let _ = render_bbcode(ui, &nodes, &mut rctx);
                         });
@@ -5439,6 +5460,7 @@ fn render_chat_message_group(
                 parser,
                 revealed_spoilers,
                 allow_dm_embeds,
+                &sess.char_settings.favorite_eicons,
                 actions,
             ) {
                 push_bbcode_action(act, actions);
@@ -5516,6 +5538,7 @@ fn render_chat_message_group(
                                         inlines: None,
                                         underline_users: !is_console,
                                         pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5536,6 +5559,7 @@ fn render_chat_message_group(
                                         inlines: None,
                                         underline_users: !is_console,
                                         pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                     };
                                     if let Some(act) = crate::bbcode_render::render_action_bbcode(
                                         ui,
@@ -5598,6 +5622,7 @@ fn render_chat_message_group(
                                         inlines: None,
                                         underline_users: !is_console,
                                         pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                     };
                                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                         push_bbcode_action(act, actions);
@@ -5657,6 +5682,7 @@ fn render_chat_message_group(
                                 inlines: None,
                                 underline_users: !is_console,
                                 pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                             };
                             if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                 push_bbcode_action(act, actions);
@@ -5793,6 +5819,7 @@ fn render_chat_message_group(
                                         inlines: None,
                                         underline_users: !is_console,
                                         pinned_eicons: &general.pinned_eicons,
+                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                     };
                                     let act = if msg.msg_type == LogMessageType::Action {
                                         crate::bbcode_render::render_action_bbcode(
@@ -5854,7 +5881,9 @@ fn push_bbcode_action(act: BBCodeAction, actions: &mut Vec<ModalAction>) {
         BBCodeAction::JoinChannel(cid) => actions.push(ModalAction::JoinChannel(cid)),
         BBCodeAction::OpenUrl(url) => actions.push(ModalAction::OpenUrl(url)),
         BBCodeAction::OpenMediaLightbox(url) => actions.push(ModalAction::OpenMediaLightbox(url)),
-        BBCodeAction::TogglePinEIcon(e) => actions.push(ModalAction::TogglePinEIcon(e)),
+        BBCodeAction::TogglePinEIcon { name, global } => {
+            actions.push(ModalAction::TogglePinEIcon { name, global })
+        }
         BBCodeAction::VisualizeMeasurement {
             label,
             cm,

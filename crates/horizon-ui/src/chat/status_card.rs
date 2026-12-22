@@ -105,6 +105,7 @@ pub fn render_status_event_card(
     parser: &BBCodeParser,
     revealed_spoilers: &mut HashSet<String>,
     allow_dm_embeds: bool,
+    char_pinned_eicons: &[String],
     actions: &mut Vec<ModalAction>,
 ) -> Option<BBCodeAction> {
     let parsed = parse_status_event(text);
@@ -252,6 +253,7 @@ pub fn render_status_event_card(
                         inlines: None,
                         underline_users: true,
                         pinned_eicons: &general.pinned_eicons,
+                        char_pinned_eicons,
                     };
                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                         bb_action = Some(act);
@@ -281,6 +283,7 @@ pub fn render_status_event_card(
                         inlines: None,
                         underline_users: true,
                         pinned_eicons: &general.pinned_eicons,
+                        char_pinned_eicons,
                     };
                     if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                         bb_action = Some(act);

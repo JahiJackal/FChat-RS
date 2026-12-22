@@ -679,6 +679,7 @@ fn render_search_results_view(
                                             inlines: None,
                                             underline_users: false,
                                             pinned_eicons: &general.pinned_eicons,
+                                            char_pinned_eicons: &sess.char_settings.favorite_eicons,
                                         };
                                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                             match act {
@@ -698,8 +699,11 @@ fn render_search_results_view(
                                                     actions
                                                         .push(ModalAction::OpenMediaLightbox(url));
                                                 }
-                                                BBCodeAction::TogglePinEIcon(e) => {
-                                                    actions.push(ModalAction::TogglePinEIcon(e));
+                                                BBCodeAction::TogglePinEIcon { name, global } => {
+                                                    actions.push(ModalAction::TogglePinEIcon {
+                                                        name,
+                                                        global,
+                                                    });
                                                 }
                                                 BBCodeAction::VisualizeMeasurement {
                                                     label,
