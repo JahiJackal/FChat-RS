@@ -1,5 +1,5 @@
-//! Character Selection grid screen with a centered container card (~50% width,
-//! ~25% breathing room on each side) and single-button, zero-shift character tiles.
+//! Character Selection grid screen with a centered container card (~75% width,
+//! ~12.5% breathing room on each side) and single-button, zero-shift character tiles.
 
 use crate::fonts::bold_font_family;
 use crate::media::{add_avatar_image, ImageCache};
@@ -37,8 +37,8 @@ pub fn render_character_select(
     let mut action = CharSelectAction::None;
 
     let avail = ui.available_size();
-    // Leave ~25% empty space on each side (centered 50% card), clamping gracefully on small windows
-    let outer_w = (avail.x * 0.50).clamp(440.0, (avail.x - 32.0).max(300.0));
+    // Centered ~75% width card (~12.5% breathing room on each side), clamping gracefully on small windows
+    let outer_w = (avail.x * 0.75).clamp(440.0, (avail.x - 32.0).max(300.0));
     let outer_h = (avail.y - 44.0).clamp(280.0, 760.0);
     let side_pad = ((avail.x - outer_w) * 0.5).max(0.0);
     let top_pad = ((avail.y - outer_h) * 0.5).max(12.0);
