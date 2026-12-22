@@ -26,14 +26,19 @@ pub fn render_online_friends_tab(
             let chars = sess.characters_read();
             let mut online_char_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| sess.is_character_friend(&c.name) && c.status != Status::Offline)
+                .filter(|c| {
+                    !general.is_vanished(&c.name)
+                        && sess.is_character_friend(&c.name)
+                        && c.status != Status::Offline
+                })
                 .collect();
             online_char_friends.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
             let mut online_friends: Vec<&Character> = chars
                 .values()
                 .filter(|c| {
-                    c.is_friend
+                    !general.is_vanished(&c.name)
+                        && c.is_friend
                         && !sess.is_character_friend(&c.name)
                         && c.status != Status::Offline
                 })
@@ -43,7 +48,8 @@ pub fn render_online_friends_tab(
             let mut online_bookmarks: Vec<&Character> = chars
                 .values()
                 .filter(|c| {
-                    c.is_bookmarked
+                    !general.is_vanished(&c.name)
+                        && c.is_bookmarked
                         && !c.is_friend
                         && !sess.is_character_friend(&c.name)
                         && c.status != Status::Offline
@@ -88,20 +94,27 @@ pub fn render_all_friends_tab(
             let chars = sess.characters_read();
             let mut char_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| sess.is_character_friend(&c.name))
+                .filter(|c| !general.is_vanished(&c.name) && sess.is_character_friend(&c.name))
                 .collect();
             char_friends.sort_by(online_then_alpha);
 
             let mut other_friends: Vec<&Character> = chars
                 .values()
-                .filter(|c| c.is_friend && !sess.is_character_friend(&c.name))
+                .filter(|c| {
+                    !general.is_vanished(&c.name)
+                        && c.is_friend
+                        && !sess.is_character_friend(&c.name)
+                })
                 .collect();
             other_friends.sort_by(online_then_alpha);
 
             let mut bookmarks: Vec<&Character> = chars
                 .values()
                 .filter(|c| {
-                    c.is_bookmarked && !c.is_friend && !sess.is_character_friend(&c.name)
+                    !general.is_vanished(&c.name)
+                        && c.is_bookmarked
+                        && !c.is_friend
+                        && !sess.is_character_friend(&c.name)
                 })
                 .collect();
             bookmarks.sort_by(online_then_alpha);

@@ -1915,6 +1915,7 @@ impl ChatSession {
                 channel,
             } => {
                 if self.is_ignored(&character)
+                    || general.is_vanished(&character)
                     || self
                         .char_settings
                         .hidden_users

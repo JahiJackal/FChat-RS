@@ -3345,9 +3345,12 @@ fn render_chat_view(
                         let mut names = chan.sorted_member_names(&chars);
                         let total = names.len();
 
-                        // Apply name/status/gender filters
+                        // Apply name/status/gender filters (and exclude vanished users from online lists)
                         let flt = member_filter.to_lowercase();
                         names.retain(|n| {
+                            if general.is_vanished(n) {
+                                return false;
+                            }
                             if !flt.is_empty() && !n.to_lowercase().contains(&flt) {
                                 return false;
                             }
@@ -3663,13 +3666,20 @@ fn render_chat_view(
                                                 .with_character(partner, |c| (c.effective_gender(), c.status))
                                                 .unwrap_or((Gender::None, Status::Offline));
                                             ui.colored_label(palette.status_color(st), status_glyph(st));
-                                            let name_resp = ui
-                                                .link(RichText::new(partner).heading().color(palette.character_name_color(
+                                            let partner_vanished = general.is_vanished(partner);
+                                            let partner_display = crate::theme::format_character_display_name(partner, partner_vanished);
+                                            let partner_col = if partner_vanished {
+                                                palette.vanished_name_color()
+                                            } else {
+                                                palette.character_name_color(
                                                     gender,
                                                     images.effective_name_color_override(partner),
                                                     general.colorblind_mode,
                                                     general.show_horizon_name_colors,
-                                                )));
+                                                )
+                                            };
+                                            let name_resp = ui
+                                                .link(RichText::new(partner_display).heading().color(partner_col));
                                             check_character_hover(ui, &name_resp, partner);
                                             if name_resp.clicked() {
                                                 actions.push(ModalAction::OpenProfile(partner.clone()));
@@ -4199,6 +4209,9 @@ fn render_chat_view(
                         general.layout_mode == ChatLayoutMode::Modern && general.message_grouping;
 
                     for msg in &messages_snapshot {
+                        if msg.msg_type == LogMessageType::Ad && general.is_vanished(&msg.sender) {
+                            continue;
+                        }
                         if !find_low.is_empty()
                             && !msg.text.to_lowercase().contains(&find_low)
                             && !msg.sender.to_lowercase().contains(&find_low)
@@ -5469,7 +5482,11 @@ fn render_chat_message_group(
         return;
     }
 
-    let sender_color = if let Some(cc) = images.effective_name_color_override(&first.sender) {
+    let sender_vanished = !first.sender.is_empty() && general.is_vanished(&first.sender);
+    let sender_display = crate::theme::format_character_display_name(&first.sender, sender_vanished);
+    let sender_color = if sender_vanished {
+        palette.vanished_name_color()
+    } else if let Some(cc) = images.effective_name_color_override(&first.sender) {
         palette.character_name_color(
             Gender::None,
             Some(cc),
@@ -5563,7 +5580,7 @@ fn render_chat_message_group(
                                     };
                                     if let Some(act) = crate::bbcode_render::render_action_bbcode(
                                         ui,
-                                        &msg.sender,
+                                        &sender_display,
                                         sender_color,
                                         &body_text,
                                         &nodes,
@@ -5591,7 +5608,7 @@ fn render_chat_message_group(
                                         }
                                         let resp = crate::chat::widgets::clickable_character_name(
                                             ui,
-                                            &format!("{}:", msg.sender),
+                                            &format!("{sender_display}:"),
                                             sender_color,
                                             general.font_size,
                                             false,
@@ -5730,7 +5747,7 @@ fn render_chat_message_group(
                                     ui.horizontal(|ui| {
                                         let resp = crate::chat::widgets::clickable_character_name(
                                             ui,
-                                            &first.sender,
+                                            &sender_display,
                                             sender_color,
                                             general.font_size,
                                             false,

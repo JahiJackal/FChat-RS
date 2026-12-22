@@ -382,6 +382,9 @@ pub struct GeneralSettings {
     pub image_uploader: ImageUploaderSettings,
     pub search_history: Vec<SavedSearch>,
     pub pinned_eicons: Vec<String>,
+    /// Globally "vanished" users (soft-ignored across all characters: ads, online lists, and
+    /// search results hidden, while PMs and public channel chat remain visible with distinct styling).
+    pub vanished_users: Vec<String>,
     pub spellcheck_enabled: bool,
     pub spellcheck_en_us_enabled: bool,
     pub spellcheck_languages: Vec<SpellcheckLanguage>,
@@ -436,6 +439,7 @@ impl Default for GeneralSettings {
             image_uploader: ImageUploaderSettings::default(),
             search_history: Vec::new(),
             pinned_eicons: Vec::new(),
+            vanished_users: Vec::new(),
             spellcheck_enabled: true,
             spellcheck_en_us_enabled: true,
             spellcheck_languages: Vec::new(),
@@ -471,6 +475,30 @@ pub struct ChannelAdSettings {
     pub ads: Vec<String>,
     pub random_order: bool,
     pub last_ad_timestamp_ms: i64,
+}
+
+impl GeneralSettings {
+    pub fn is_vanished(&self, name: &str) -> bool {
+        self.vanished_users
+            .iter()
+            .any(|u| u.eq_ignore_ascii_case(name))
+    }
+
+    pub fn vanish_user(&mut self, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || self.is_vanished(trimmed) {
+            return false;
+        }
+        self.vanished_users.push(trimmed.to_string());
+        true
+    }
+
+    pub fn unvanish_user(&mut self, name: &str) -> bool {
+        let before = self.vanished_users.len();
+        self.vanished_users
+            .retain(|u| !u.eq_ignore_ascii_case(name));
+        self.vanished_users.len() != before
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

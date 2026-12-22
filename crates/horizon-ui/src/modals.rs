@@ -48,6 +48,7 @@ pub enum ActiveModal {
     UserMemo,
     RecentConversations,
     VisualizeMeasurement,
+    ConfirmVanish,
 }
 
 #[derive(Default)]
@@ -205,6 +206,9 @@ pub struct ModalStates {
     // Measurement Visualiser modal
     pub visualize: crate::visualize_modal::VisualizeState,
     pub vis_preset_draft: crate::visualize_presets::VisualiserPresetDraft,
+
+    // Vanish user confirmation modal
+    pub vanish_target: String,
 }
 
 impl Default for ActiveModal {
@@ -548,6 +552,15 @@ pub fn render_modals(
         }
         ActiveModal::VisualizeMeasurement => {
             crate::visualize_modal::show_visualize_modal(ctx, modals, general, palette, &mut actions);
+        }
+        ActiveModal::ConfirmVanish => {
+            crate::chat::vanish_modal::show_vanish_confirm_modal(
+                ctx,
+                modals,
+                general,
+                palette,
+                &mut actions,
+            );
         }
     }
 
@@ -2157,7 +2170,7 @@ fn show_user_menu(
     ctx: &egui::Context,
     modals: &mut ModalStates,
     sess: &mut ChatSession,
-    general: &GeneralSettings,
+    general: &mut GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
     revealed_spoilers: &mut HashSet<String>,
@@ -2342,6 +2355,34 @@ fn show_user_menu(
                                 sess.send_protocol(ClientCommand::IgnAdd { character: target.clone() });
                             }
                             modals.active = ActiveModal::None;
+                        }
+                        if !target.eq_ignore_ascii_case(&sess.own_character) {
+                            let is_vanished = general.is_vanished(&target);
+                            let vanish_lbl = if is_vanished {
+                                RichText::new("👁 Unvanish this user")
+                                    .color(palette.vanished_name_color())
+                            } else {
+                                RichText::new("◌ Vanish this user")
+                                    .color(palette.vanished_name_color())
+                            };
+                            if ui
+                                .add(egui::Button::new(vanish_lbl).min_size(btn_size))
+                                .on_hover_text(if is_vanished {
+                                    "Restore this user's ads, search results, and online list visibility"
+                                } else {
+                                    "Hide their ads, online list entries, and search results without blocking them"
+                                })
+                                .clicked()
+                            {
+                                if is_vanished {
+                                    general.unvanish_user(&target);
+                                    actions.push(ModalAction::SaveGeneralSettings);
+                                    modals.active = ActiveModal::None;
+                                } else {
+                                    modals.vanish_target = target.clone();
+                                    modals.active = ActiveModal::ConfirmVanish;
+                                }
+                            }
                         }
                         let is_hidden = sess.char_settings.hidden_users.iter().any(|u| u.eq_ignore_ascii_case(&target));
                         if ui

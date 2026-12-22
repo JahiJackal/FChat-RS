@@ -2,6 +2,18 @@ use egui::{Color32, Stroke, Visuals};
 use fchat_protocol::{CharacterColor, Gender, Status};
 use fchat_storage::{ColorblindMode, ThemeKind};
 
+/// Symbol prepended to vanished users' names so they are immediately recognizable.
+pub const VANISHED_SYMBOL: &str = "◌ ";
+
+/// Format a character's display name, prepending `VANISHED_SYMBOL` when vanished.
+pub fn format_character_display_name(name: &str, is_vanished: bool) -> String {
+    if is_vanished {
+        format!("{VANISHED_SYMBOL}{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePalette {
     pub dark: bool,
@@ -244,6 +256,15 @@ impl ThemePalette {
             egui::FontId::proportional(sz * 1.25),
         );
         ctx.set_style(style);
+    }
+
+    /// Distinct dusty-violet color for "vanished" users' names (does not collide with F-List gender colors).
+    pub fn vanished_name_color(&self) -> Color32 {
+        if self.dark {
+            Color32::from_rgb(0x9a, 0x86, 0xb8)
+        } else {
+            Color32::from_rgb(0x6e, 0x58, 0x94)
+        }
     }
 
     /// Resolve a character's display name color, honoring a Horizon custom color override when enabled,

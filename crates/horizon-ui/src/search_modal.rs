@@ -458,6 +458,9 @@ fn render_search_results_view(
     let mut other_results: Vec<String> = Vec::new();
     let chars = sess.characters_read();
     for name in &sess.search_results {
+        if general.is_vanished(name) {
+            continue;
+        }
         let ch = chars.get(&name.to_lowercase());
         let status = ch.map(|c| c.status).unwrap_or(Status::Online);
         if !fq.is_empty() {

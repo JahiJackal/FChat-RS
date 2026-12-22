@@ -263,12 +263,17 @@ pub fn render_character_hover_card(
         .map(|(_, m)| m.trim())
         .filter(|m| !m.is_empty());
 
-    let name_color = palette.character_name_color(
-        gender,
-        images.effective_name_color_override(display_name),
-        general.colorblind_mode,
-        general.show_horizon_name_colors,
-    );
+    let is_vanished = general.is_vanished(display_name);
+    let name_color = if is_vanished {
+        palette.vanished_name_color()
+    } else {
+        palette.character_name_color(
+            gender,
+            images.effective_name_color_override(display_name),
+            general.colorblind_mode,
+            general.show_horizon_name_colors,
+        )
+    };
     let status_col = palette.status_color(status);
     let screen = ctx.screen_rect();
     let pad = 12.0_f32;
@@ -311,9 +316,10 @@ pub fn render_character_hover_card(
     let text_w = (content_w - av_sz - 12.0).max(120.0);
     let mut col_y = top_y;
 
+    let formatted_name = crate::theme::format_character_display_name(display_name, is_vanished);
     let name_g = layout_wrapped_line(
         ctx,
-        display_name,
+        &formatted_name,
         FontId::new((general.font_size + 2.0).clamp(14.0, 20.0), bold_font_family()),
         name_color,
         false,
@@ -348,8 +354,8 @@ pub fn render_character_hover_card(
     painter.galley(Pos2::new(text_x, col_y), sg_g.clone(), status_col);
     col_y += sg_g.size().y + 3.0;
 
-    // Badges (Friend / Friend of <chars> / Bookmark / Chat Op)
-    if is_friend || !other_friends.is_empty() || is_bookmarked || is_chat_op {
+    // Badges (Vanished / Friend / Friend of <chars> / Bookmark / Chat Op)
+    if is_vanished || is_friend || !other_friends.is_empty() || is_bookmarked || is_chat_op {
         let mut b_job = LayoutJob::default();
         b_job.wrap.max_width = text_w;
         let b_size = 11.5_f32;
@@ -375,6 +381,9 @@ pub fn render_character_hover_card(
                 },
             );
         };
+        if is_vanished {
+            add_badge("◌ Vanished", palette.vanished_name_color());
+        }
         if is_char_friend || (is_friend && other_friends.is_empty()) {
             add_badge("★ Friend", palette.success);
         }

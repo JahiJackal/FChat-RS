@@ -161,12 +161,18 @@ pub fn render_status_event_card(
                     .get(&char_name.to_lowercase())
                     .map(|c| c.effective_gender())
                     .unwrap_or(Gender::None);
-                let name_col = palette.character_name_color(
-                    gender,
-                    images.effective_name_color_override(char_name),
-                    general.colorblind_mode,
-                    general.show_horizon_name_colors,
-                );
+                let is_vanished = general.is_vanished(char_name);
+                let display_char = crate::theme::format_character_display_name(char_name, is_vanished);
+                let name_col = if is_vanished {
+                    palette.vanished_name_color()
+                } else {
+                    palette.character_name_color(
+                        gender,
+                        images.effective_name_color_override(char_name),
+                        general.colorblind_mode,
+                        general.show_horizon_name_colors,
+                    )
+                };
 
                 // Header row: status dot + character name + verb + colored status pill + right-aligned timestamp
                 ui.horizontal_wrapped(|ui| {
@@ -179,7 +185,7 @@ pub fn render_status_event_card(
 
                     let name_resp = clickable_character_name(
                         ui,
-                        char_name,
+                        &display_char,
                         name_col,
                         (general.font_size * 0.92).max(11.5),
                         false,
