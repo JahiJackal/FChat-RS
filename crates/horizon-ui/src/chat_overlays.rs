@@ -12,13 +12,24 @@ struct SavedScrollAnchor {
     rel_y: f32,
 }
 
-/// Pixel-locked scroll anchoring for chat feeds (like CSS `overflow-anchor: auto`).
-/// When the user is scrolled up reading older messages/ads, compensates `ScrollArea` offset
-/// whenever content above the viewport changes height (e.g. BBCode/eicons finishing layout
-/// or old messages rolling off the ring buffer) so the visible message stays rock-solid in place.
+#[derive(Clone, Copy)]
+struct SavedBottomLock {
+    at_bottom: bool,
+    last_offset_y: f32,
+}
+
+/// Pixel-locked scroll anchoring & bottom-pinning for chat feeds.
+///
+/// - When pinned to the bottom (`at_bottom == true`), keeps the feed glued to `max_scroll_y`
+///   across window resizes, tab switches, and embed/BBCode reflows by compensating `state.offset.y`
+///   and calling `ctx.request_discard(...)` so the intermediate frame is never painted.
+/// - When scrolled up reading older messages, compensates `ScrollArea` offset whenever content
+///   above the viewport changes height so the visible message stays rock-solid in place.
 pub struct ScrollAnchorTracker {
     key: egui::Id,
+    bottom_key: egui::Id,
     prev: Option<SavedScrollAnchor>,
+    prev_bottom: SavedBottomLock,
     content_origin_y: f32,
     anchor_delta: Option<f32>,
     next_anchor: Option<SavedScrollAnchor>,
@@ -34,10 +45,20 @@ impl ScrollAnchorTracker {
         viewport_top_y: f32,
     ) -> Self {
         let key = egui::Id::new(("chat_scroll_anchor", own_character, conv_key));
+        let bottom_key = egui::Id::new(("chat_scroll_bottom_lock", own_character, conv_key));
         let prev = ctx.data(|d| d.get_temp::<SavedScrollAnchor>(key));
+        let prev_bottom = ctx.data(|d| {
+            d.get_temp::<SavedBottomLock>(bottom_key)
+                .unwrap_or(SavedBottomLock {
+                    at_bottom: true,
+                    last_offset_y: 0.0,
+                })
+        });
         Self {
             key,
+            bottom_key,
             prev,
+            prev_bottom,
             content_origin_y,
             anchor_delta: None,
             next_anchor: None,
@@ -59,47 +80,87 @@ impl ScrollAnchorTracker {
         }
     }
 
-    /// Apply any needed scroll compensation and persist next frame's anchor when scrolled up.
+    /// Apply zero-flicker bottom-pinning or scroll-up anchor compensation.
     pub fn finish(
         self,
         ctx: &egui::Context,
         scroll_id: egui::Id,
         mut state: egui::scroll_area::State,
+        max_scroll_y: f32,
         dist_from_bottom: f32,
         force_scroll_bottom: bool,
     ) {
-        let scrolled_up = !force_scroll_bottom && dist_from_bottom > 24.0;
-        if !scrolled_up {
+        // Detect intentional upward scrolling by the user (wheel up, scrollbar drag, PageUp)
+        // vs. passive content growth (window resize, embed load, new message arriving).
+        let user_scrolled_up = state.offset.y + 1.0 < self.prev_bottom.last_offset_y
+            && state.offset.y + 1.0 < max_scroll_y;
+        let stay_pinned_bottom = force_scroll_bottom
+            || (!user_scrolled_up && (self.prev_bottom.at_bottom || dist_from_bottom <= 18.0));
+
+        if stay_pinned_bottom {
             ctx.data_mut(|d| d.remove::<SavedScrollAnchor>(self.key));
+            let snapped = if (max_scroll_y - state.offset.y).abs() > 0.5 {
+                state.offset.y = max_scroll_y.max(0.0);
+                state.store(ctx, scroll_id);
+                ctx.request_discard("snap chat scroll to bottom");
+                true
+            } else {
+                false
+            };
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    self.bottom_key,
+                    SavedBottomLock {
+                        at_bottom: true,
+                        last_offset_y: if snapped { max_scroll_y.max(0.0) } else { state.offset.y },
+                    },
+                )
+            });
             return;
         }
+
+        // Scrolled up reading older messages: keep the anchor message locked in place.
         if let Some(delta) = self.anchor_delta {
             if delta.abs() > 0.5 {
-                state.offset.y = (state.offset.y + delta).max(0.0);
+                state.offset.y = (state.offset.y + delta).clamp(0.0, max_scroll_y.max(0.0));
                 state.store(ctx, scroll_id);
-                // Discard the jumped pass and re-run immediately in the same frame so the
-                // compensated scroll position is presented with zero 1-frame flicker/jump.
                 ctx.request_discard("scroll anchor compensation");
-                // Keep anchored to the same message at its new relative Y
-                if let Some(prev) = self.prev {
-                    ctx.data_mut(|d| {
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        self.bottom_key,
+                        SavedBottomLock {
+                            at_bottom: false,
+                            last_offset_y: state.offset.y,
+                        },
+                    );
+                    if let Some(prev) = self.prev {
                         d.insert_temp(
                             self.key,
                             SavedScrollAnchor {
                                 msg_id: prev.msg_id,
                                 rel_y: prev.rel_y + delta,
                             },
-                        )
-                    });
-                    return;
-                }
+                        );
+                    }
+                });
+                return;
             }
         }
-        if let Some(next) = self.next_anchor {
-            ctx.data_mut(|d| d.insert_temp(self.key, next));
-        } else {
-            ctx.data_mut(|d| d.remove::<SavedScrollAnchor>(self.key));
-        }
+
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                self.bottom_key,
+                SavedBottomLock {
+                    at_bottom: false,
+                    last_offset_y: state.offset.y,
+                },
+            );
+            if let Some(next) = self.next_anchor {
+                d.insert_temp(self.key, next);
+            } else {
+                d.remove::<SavedScrollAnchor>(self.key);
+            }
+        });
     }
 }
 

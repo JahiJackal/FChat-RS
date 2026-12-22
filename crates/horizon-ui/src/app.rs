@@ -4358,7 +4358,7 @@ fn render_chat_view(
             let mut anchor_tracker: Option<crate::chat_overlays::ScrollAnchorTracker> = None;
 
             let scroll_out = ScrollArea::vertical()
-                .id_salt(format!("msg_scroll:{conv_key}"))
+                .id_salt(format!("msg_scroll:{}:{conv_key}", sess.own_character))
                 .max_height(feed_height)
                 .stick_to_bottom(true)
                 .drag_to_scroll(false)
@@ -4499,6 +4499,7 @@ fn render_chat_view(
                     ctx,
                     scroll_out.id,
                     scroll_out.state,
+                    max_scroll_y,
                     dist_from_bottom,
                     force_scroll_bottom,
                 );
