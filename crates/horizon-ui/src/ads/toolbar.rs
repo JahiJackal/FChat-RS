@@ -193,12 +193,6 @@ pub fn render_ad_bbcode_toolbar(
             *show_color_picker = !*show_color_picker;
             color_buf.clear();
         }
-        if toolbar_glyph_button(ui, RichText::new("A+").size(12.5).color(rest), "Big Text [big]", hov_bg).clicked() {
-            wrap_tag = Some(("[big]", "[/big]"));
-        }
-        if toolbar_glyph_button(ui, RichText::new("A-").size(12.5).color(rest), "Small Text [small]", hov_bg).clicked() {
-            wrap_tag = Some(("[small]", "[/small]"));
-        }
         if toolbar_glyph_button(ui, RichText::new("x²").size(12.5).color(rest), "Superscript (Ctrl+Up)", hov_bg).clicked() {
             wrap_tag = Some(("[sup]", "[/sup]"));
         }

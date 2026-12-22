@@ -114,6 +114,9 @@ pub enum BBCodeNode {
     Small(Vec<BBCodeNode>),
     Heading(Vec<BBCodeNode>),
     Quote(Vec<BBCodeNode>),
+    Center(Vec<BBCodeNode>),
+    Right(Vec<BBCodeNode>),
+    Indent(Vec<BBCodeNode>),
     Hr,
     Collapse {
         title: String,
@@ -223,7 +226,9 @@ impl BBCodeParser {
     fn child_restriction(tag: &str) -> Option<&'static [&'static str]> {
         match tag {
             "sub" | "sup" => Some(&["b", "i", "u", "s", "color"]),
-            "big" | "small" => Some(&["url", "i", "u", "b", "color", "s", "hr"]),
+            "big" | "small" => Some(&[
+                "url", "i", "u", "b", "color", "s", "hr", "eicon", "icon", "user", "sup", "sub",
+            ]),
             _ => None,
         }
     }
@@ -352,8 +357,11 @@ impl BBCodeParser {
                         continue;
                     }
                 }
-                // Layout alignment tags in Standard mode render their children cleanly
-                "left" | "right" | "center" | "justify" | "indent" => {
+                "center" => BBCodeNode::Center(children),
+                "right" => BBCodeNode::Right(children),
+                "indent" => BBCodeNode::Indent(children),
+                // Left/justify alignment tags in Standard mode render their children cleanly
+                "left" | "justify" => {
                     nodes.extend(children);
                     pos = next_pos;
                     continue;
@@ -562,6 +570,9 @@ fn coalesce_text(nodes: Vec<BBCodeNode>) -> Vec<BBCodeNode> {
             BBCodeNode::Small(c) => BBCodeNode::Small(coalesce_text(c)),
             BBCodeNode::Heading(c) => BBCodeNode::Heading(coalesce_text(c)),
             BBCodeNode::Quote(c) => BBCodeNode::Quote(coalesce_text(c)),
+            BBCodeNode::Center(c) => BBCodeNode::Center(coalesce_text(c)),
+            BBCodeNode::Right(c) => BBCodeNode::Right(coalesce_text(c)),
+            BBCodeNode::Indent(c) => BBCodeNode::Indent(coalesce_text(c)),
             BBCodeNode::Spoiler(c) => BBCodeNode::Spoiler(coalesce_text(c)),
             BBCodeNode::Color { color, children } => BBCodeNode::Color {
                 color,
@@ -844,5 +855,24 @@ mod tests {
             BBCodeParser::standard().parse("[img=notanumber]Banner[/img]"),
             vec![BBCodeNode::Text("Banner".into())]
         );
+    }
+
+    #[test]
+    fn test_profile_only_tags_work_in_standard_and_ignored_in_chat() {
+        let input = "[center][big]Title[/big][/center][collapse=Bio]Secret[/collapse]";
+        let std_nodes = BBCodeParser::standard().parse(input);
+        assert_eq!(
+            std_nodes,
+            vec![
+                BBCodeNode::Center(vec![BBCodeNode::Big(vec![BBCodeNode::Text("Title".into())])]),
+                BBCodeNode::Collapse {
+                    title: "Bio".into(),
+                    children: vec![BBCodeNode::Text("Secret".into())],
+                },
+            ]
+        );
+
+        let chat_nodes = BBCodeParser::chat().parse(input);
+        assert_eq!(chat_nodes, vec![BBCodeNode::Text(input.into())]);
     }
 }

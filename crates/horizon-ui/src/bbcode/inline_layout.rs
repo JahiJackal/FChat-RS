@@ -101,7 +101,7 @@ pub fn flatten_inline_items<'a>(
             BBCodeNode::Big(c) => {
                 let mut s = style;
                 s.tags.big = true;
-                s.scale *= 1.25;
+                s.scale *= 1.45;
                 flatten_inline_items(c, s, out);
             }
             BBCodeNode::Color { color, children } => {
@@ -171,8 +171,11 @@ pub fn render_styled_text_run(
     atoms: &mut Vec<SelectableAtom>,
     interactive: bool,
 ) -> egui::Response {
+    let halign = ui.layout().horizontal_align();
+    let avail_w = ui.available_width().max(24.0);
     let mut job = LayoutJob::default();
-    job.wrap.max_width = ui.available_width().max(24.0);
+    job.wrap.max_width = avail_w;
+    job.halign = halign;
 
     let mut combined = String::new();
     let mut spans: Vec<(usize, usize, StyleTags)> = Vec::with_capacity(run.len());
@@ -196,15 +199,26 @@ pub fn render_styled_text_run(
     } else {
         Sense::empty()
     };
-    let (rect, lbl_resp) = ui.allocate_exact_size(galley.size(), sense);
+    let alloc_size = match halign {
+        egui::Align::Center | egui::Align::Max => {
+            egui::vec2(avail_w.max(galley.size().x), galley.size().y)
+        }
+        egui::Align::Min => galley.size(),
+    };
+    let (rect, lbl_resp) = ui.allocate_exact_size(alloc_size, sense);
+    let galley_pos = match halign {
+        egui::Align::Center => egui::pos2(rect.center().x, rect.min.y),
+        egui::Align::Max => egui::pos2(rect.max.x, rect.min.y),
+        egui::Align::Min => rect.min,
+    };
     ui.painter()
-        .galley(rect.min, galley.clone(), palette.text_primary);
+        .galley(galley_pos, galley.clone(), palette.text_primary);
 
     if interactive {
         crate::unit_convert::show_measurement_hover_on_galley(
             ui,
             &lbl_resp,
-            rect.min,
+            galley_pos,
             &galley,
             &combined,
             palette,
@@ -212,14 +226,14 @@ pub fn render_styled_text_run(
         crate::unit_convert::capture_rclick_length_measurement(
             ui,
             &lbl_resp,
-            rect.min,
+            galley_pos,
             &galley,
             &combined,
         );
 
         atoms.push(SelectableAtom::RichText {
             rect,
-            galley_pos: rect.min,
+            galley_pos,
             galley: Some(galley),
             text: combined,
             spans,

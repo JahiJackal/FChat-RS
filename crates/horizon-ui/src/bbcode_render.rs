@@ -74,6 +74,9 @@ fn collect_urls(nodes: &[BBCodeNode], out: &mut Vec<String>, seen: &mut HashSet<
             | BBCodeNode::Small(c)
             | BBCodeNode::Heading(c)
             | BBCodeNode::Quote(c)
+            | BBCodeNode::Center(c)
+            | BBCodeNode::Right(c)
+            | BBCodeNode::Indent(c)
             | BBCodeNode::Spoiler(c)
             | BBCodeNode::Color { children: c, .. }
             | BBCodeNode::Collapse { children: c, .. } => collect_urls(c, out, seen),
@@ -247,6 +250,9 @@ fn contains_eicon(nodes: &[BBCodeNode]) -> bool {
         | BBCodeNode::Small(c)
         | BBCodeNode::Heading(c)
         | BBCodeNode::Quote(c)
+        | BBCodeNode::Center(c)
+        | BBCodeNode::Right(c)
+        | BBCodeNode::Indent(c)
         | BBCodeNode::Spoiler(c)
         | BBCodeNode::Color { children: c, .. }
         | BBCodeNode::Collapse { children: c, .. } => contains_eicon(c),
@@ -338,6 +344,9 @@ fn split_ast_lines(nodes: &[BBCodeNode]) -> Vec<Vec<BBCodeNode>> {
             }
             BBCodeNode::Heading(_)
             | BBCodeNode::Quote(_)
+            | BBCodeNode::Center(_)
+            | BBCodeNode::Right(_)
+            | BBCodeNode::Indent(_)
             | BBCodeNode::Hr
             | BBCodeNode::Collapse { .. }
             | BBCodeNode::InlineImage { .. } => {
@@ -615,8 +624,51 @@ fn render_widget_node(
                 ui.end_row();
                 let mut s = style;
                 s.tags.heading = true;
-                s.scale *= 1.3;
+                s.scale *= 1.5;
                 render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
+                ui.end_row();
+            }
+            BBCodeNode::Center(c) => {
+                ui.end_row();
+                let w = ui.available_width().max(40.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(w, 0.0),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(w);
+                        render_nodes(ui, c, style, rctx, spoiler_counter, atoms, action);
+                    },
+                );
+                ui.end_row();
+            }
+            BBCodeNode::Right(c) => {
+                ui.end_row();
+                let w = ui.available_width().max(40.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(w, 0.0),
+                    egui::Layout::top_down(egui::Align::Max),
+                    |ui| {
+                        ui.set_width(w);
+                        render_nodes(ui, c, style, rctx, spoiler_counter, atoms, action);
+                    },
+                );
+                ui.end_row();
+            }
+            BBCodeNode::Indent(c) => {
+                ui.end_row();
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 24,
+                        right: 0,
+                        top: 2,
+                        bottom: 2,
+                    })
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            render_nodes(ui, c, style, rctx, spoiler_counter, atoms, action);
+                        });
+                    });
                 ui.end_row();
             }
             BBCodeNode::Quote(c) => {
