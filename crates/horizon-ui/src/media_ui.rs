@@ -88,43 +88,159 @@ pub fn render_dm_media_embeds(
                 size,
                 is_video,
             } => {
-                let disp = fit_media_size(size, 380.0, 280.0);
+                let max_w = (ui.available_width() - 8.0).clamp(240.0, 560.0);
+                let disp = fit_media_size(size, max_w, 460.0);
+                let card_id = ui.make_persistent_id(("dm_embed_card", &embed_key));
+
+                let mut overlay_clicked = false;
+                let mut open_browser = false;
+                let mut hide_embed = false;
+
                 egui::Frame::new()
                     .fill(palette.panel_bg)
                     .stroke(Stroke::new(1.0_f32, palette.border))
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::same(6))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::ZERO)
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let badge = if is_video { "▶ VIDEO" } else { "🖼 IMAGE" };
-                            ui.label(
-                                RichText::new(format!("{badge}  {}×{}", size[0], size[1]))
-                                    .small()
-                                    .color(if is_video {
-                                        palette.warning
-                                    } else {
-                                        palette.text_muted
-                                    }),
-                            );
-                            if ui.small_button("Browser").on_hover_text(href).clicked() {
-                                action = Some(BBCodeAction::OpenUrl(href.clone()));
-                            }
-                            if ui.small_button("Hide").clicked() {
-                                collapsed_embeds.insert(embed_key.clone());
-                            }
-                        });
                         let resp = ui
                             .add(
                                 egui::Image::new((texture.id(), disp))
-                                    .corner_radius(4.0)
+                                    .corner_radius(7.0)
                                     .sense(Sense::click()),
                             )
-                            .on_hover_text(format!(
-                                "Left-click: Expand • Right-click: Copy link\n{href}"
-                            ));
-                        if resp.clicked() {
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let img_rect = resp.rect;
+
+                        let is_hovered = ui
+                            .ctx()
+                            .pointer_hover_pos()
+                            .map(|p| img_rect.contains(p))
+                            .unwrap_or(false);
+                        let hov_t = ui.ctx().animate_bool_with_time(
+                            card_id.with("hov"),
+                            is_hovered,
+                            0.12,
+                        );
+
+                        // Subtle bottom-left badge (always visible for videos; shown on hover for images)
+                        if is_video || hov_t > 0.05 {
+                            let alpha = if is_video {
+                                210u8
+                            } else {
+                                (195.0 * hov_t) as u8
+                            };
+                            let badge_txt = if is_video {
+                                format!("▶ VIDEO  {}×{}", size[0], size[1])
+                            } else {
+                                format!("{}×{}", size[0], size[1])
+                            };
+                            let galley = ui.fonts(|f| {
+                                f.layout_no_wrap(
+                                    badge_txt,
+                                    egui::FontId::proportional(11.0),
+                                    Color32::from_rgba_unmultiplied(245, 247, 255, alpha.max(180)),
+                                )
+                            });
+                            let pad = Vec2::new(7.0, 3.0);
+                            let pill_sz = galley.size() + pad * 2.0;
+                            let pill_rect = egui::Rect::from_min_size(
+                                egui::pos2(img_rect.min.x + 8.0, img_rect.max.y - pill_sz.y - 8.0),
+                                pill_sz,
+                            );
+                            ui.painter().rect_filled(
+                                pill_rect,
+                                5.0,
+                                Color32::from_rgba_unmultiplied(10, 12, 20, alpha),
+                            );
+                            ui.painter().galley(
+                                pill_rect.min + pad,
+                                galley,
+                                Color32::WHITE,
+                            );
+                        }
+
+                        // Hover-only top-right floating icon buttons (Open in Browser & Hide)
+                        if hov_t > 0.05 {
+                            let btn_sz = Vec2::splat(26.0);
+                            let gap = 5.0_f32;
+                            let margin = 8.0_f32;
+                            let hide_rect = egui::Rect::from_min_size(
+                                egui::pos2(
+                                    img_rect.max.x - margin - btn_sz.x,
+                                    img_rect.min.y + margin,
+                                ),
+                                btn_sz,
+                            );
+                            let browser_rect = egui::Rect::from_min_size(
+                                egui::pos2(hide_rect.min.x - gap - btn_sz.x, hide_rect.min.y),
+                                btn_sz,
+                            );
+
+                            let draw_icon_btn = |ui: &mut Ui,
+                                                 rect: egui::Rect,
+                                                 id_suffix: &str,
+                                                 icon: &str,
+                                                 tooltip: &str|
+                             -> bool {
+                                let b_resp = ui
+                                    .interact(rect, card_id.with(id_suffix), Sense::click())
+                                    .on_hover_text(tooltip)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                let bg_a = if b_resp.hovered() {
+                                    (235.0 * hov_t) as u8
+                                } else {
+                                    (185.0 * hov_t) as u8
+                                };
+                                let stroke_a = (120.0 * hov_t) as u8;
+                                ui.painter().rect(
+                                    rect,
+                                    6.0,
+                                    Color32::from_rgba_unmultiplied(14, 16, 26, bg_a),
+                                    Stroke::new(
+                                        1.0_f32,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, stroke_a),
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    icon,
+                                    egui::FontId::proportional(13.5),
+                                    Color32::from_rgba_unmultiplied(
+                                        245,
+                                        247,
+                                        255,
+                                        (255.0 * hov_t) as u8,
+                                    ),
+                                );
+                                b_resp.clicked()
+                            };
+
+                            if draw_icon_btn(
+                                ui,
+                                browser_rect,
+                                "open_browser",
+                                "↗",
+                                "Open in browser",
+                            ) {
+                                open_browser = true;
+                                overlay_clicked = true;
+                            }
+                            if draw_icon_btn(ui, hide_rect, "hide_embed", "✕", "Hide embed") {
+                                hide_embed = true;
+                                overlay_clicked = true;
+                            }
+                        }
+
+                        if open_browser {
+                            action = Some(BBCodeAction::OpenUrl(href.clone()));
+                        } else if hide_embed {
+                            collapsed_embeds.insert(embed_key.clone());
+                        } else if resp.clicked() && !overlay_clicked {
                             action = Some(BBCodeAction::OpenMediaLightbox(href.clone()));
                         }
+
                         resp.context_menu(|ui| {
                             if ui.button("📋 Copy Link").clicked() {
                                 ui.ctx().copy_text(href.clone());
@@ -136,6 +252,10 @@ pub fn render_dm_media_embeds(
                             }
                             if ui.button("🌐 Open in Browser").clicked() {
                                 action = Some(BBCodeAction::OpenUrl(href.clone()));
+                                ui.close_menu();
+                            }
+                            if ui.button("✕ Hide Embed").clicked() {
+                                collapsed_embeds.insert(embed_key.clone());
                                 ui.close_menu();
                             }
                         });

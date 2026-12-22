@@ -2643,7 +2643,7 @@ fn show_conversation_settings(
         ctx,
         "conversation_settings",
         format!("Conversation Settings — {conv_name}"),
-        [500.0, if is_channel { 480.0 } else { 360.0 }],
+        [500.0, if is_channel { 540.0 } else { 420.0 }],
         palette,
         &mut open,
         |ui| {
@@ -2752,6 +2752,39 @@ fn show_conversation_settings(
                     "Always: notify on every message. Never: disable notifications even on mentions."
                 } else {
                     "Override desktop & sound notification behavior for this DM."
+                })
+                .small()
+                .color(palette.text_muted),
+            );
+            ui.add_space(6.0);
+
+            // Inline media embeds override
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Inline media embeds:").strong());
+                if ui
+                    .selectable_value(&mut cur.media_embeds, TriState::Default, "Default")
+                    .changed()
+                {
+                    dirty = true;
+                }
+                if ui
+                    .selectable_value(&mut cur.media_embeds, TriState::True, "Enable")
+                    .changed()
+                {
+                    dirty = true;
+                }
+                if ui
+                    .selectable_value(&mut cur.media_embeds, TriState::False, "Disable")
+                    .changed()
+                {
+                    dirty = true;
+                }
+            });
+            ui.label(
+                RichText::new(if is_channel {
+                    "Default: disabled in channels. Choose Enable to display inline media embeds here."
+                } else {
+                    "Default: enabled automatically for friends and bookmarks."
                 })
                 .small()
                 .color(palette.text_muted),

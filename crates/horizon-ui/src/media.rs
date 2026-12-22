@@ -15,7 +15,8 @@ use tokio::sync::{mpsc, Semaphore};
 
 const MAX_MEDIA_BYTES: usize = 25 * 1024 * 1024; // 25 MB safety cap
 const MAX_VIDEO_FRAMES: usize = 60;
-const MAX_EMBED_DIM: u32 = 720;
+const MAX_EMBED_DIM: u32 = 2048;
+const MAX_EMBED_ANIM_DIM: u32 = 720;
 const MAX_GALLERY_DIM: u32 = 2048;
 
 const MAX_RAM_TEXTURES: usize = 2400;
@@ -1106,6 +1107,11 @@ async fn decode_image_bytes(
         if is_gif {
             if let Ok(decoder) = GifDecoder::new(Cursor::new(&bytes)) {
                 if let Ok(raw_frames) = decoder.into_frames().collect_frames() {
+                    let frame_max_dim = if raw_frames.len() > 1 {
+                        max_dim.min(MAX_EMBED_ANIM_DIM)
+                    } else {
+                        max_dim
+                    };
                     let mut out = Vec::with_capacity(raw_frames.len().min(60));
                     let mut dims = [0u32; 2];
                     for frame in raw_frames.into_iter().take(60) {
@@ -1113,8 +1119,8 @@ async fn decode_image_bytes(
                         let ms = if den == 0 { 100 } else { (num / den).max(40) };
                         let buf = frame.into_buffer();
                         let mut dyn_img = image::DynamicImage::ImageRgba8(buf);
-                        if dyn_img.width() > max_dim || dyn_img.height() > max_dim {
-                            dyn_img = dyn_img.thumbnail(max_dim, max_dim);
+                        if dyn_img.width() > frame_max_dim || dyn_img.height() > frame_max_dim {
+                            dyn_img = dyn_img.thumbnail(frame_max_dim, frame_max_dim);
                         }
                         let rgba = dyn_img.to_rgba8();
                         dims = [rgba.width(), rgba.height()];
@@ -1139,7 +1145,7 @@ async fn decode_image_bytes(
             .decode()
             .map_err(|e| e.to_string())?;
         if dyn_img.width() > max_dim || dyn_img.height() > max_dim {
-            dyn_img = dyn_img.thumbnail(max_dim, max_dim);
+            dyn_img = dyn_img.resize(max_dim, max_dim, image::imageops::FilterType::Lanczos3);
         }
         let rgba = dyn_img.to_rgba8();
         let dims = [rgba.width(), rgba.height()];

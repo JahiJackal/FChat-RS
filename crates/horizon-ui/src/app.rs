@@ -5469,7 +5469,7 @@ fn render_chat_message_group(
     };
 
     let chars = sess.characters_read();
-    let allow_dm_embeds = is_dm
+    let default_embeds = is_dm
         && sess
             .active_conversation()
             .partner
@@ -5482,6 +5482,13 @@ fn render_chat_message_group(
                         .unwrap_or(false)
             })
             .unwrap_or(false);
+    let allow_dm_embeds = sess
+        .char_settings
+        .conversation_settings
+        .get(&sess.active_conversation().key)
+        .map(|s| s.media_embeds)
+        .unwrap_or(fchat_storage::TriState::Default)
+        .resolve(default_embeds);
 
     // Render in-conversation system/status events as unmistakable, themed status cards
     // (works in both Modern and Classic layouts; Console keeps its own compact log cards).
