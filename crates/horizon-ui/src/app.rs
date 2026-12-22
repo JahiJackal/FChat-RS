@@ -5417,6 +5417,36 @@ fn render_chat_message_group(
             })
             .unwrap_or(false);
 
+    // Render in-conversation system/status events as unmistakable, themed status cards
+    // (works in both Modern and Classic layouts; Console keeps its own compact log cards).
+    if !is_console && first.msg_type == LogMessageType::Event {
+        for msg in group {
+            let ts = crate::chat_overlays::format_message_timestamp(
+                msg.time.with_timezone(&Local),
+                today,
+                general.use_12_hour_time,
+                general.show_seconds,
+            );
+            if let Some(act) = crate::chat::status_card::render_status_event_card(
+                ui,
+                msg.id,
+                &msg.text,
+                &ts,
+                &chars,
+                general,
+                palette,
+                images,
+                parser,
+                revealed_spoilers,
+                allow_dm_embeds,
+                actions,
+            ) {
+                push_bbcode_action(act, actions);
+            }
+        }
+        return;
+    }
+
     let sender_color = if let Some(cc) = images.effective_name_color_override(&first.sender) {
         palette.character_name_color(
             Gender::None,
