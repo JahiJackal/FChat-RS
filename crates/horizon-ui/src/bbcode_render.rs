@@ -631,12 +631,14 @@ fn render_widget_node(
             BBCodeNode::Center(c) => {
                 ui.end_row();
                 let w = ui.available_width().max(40.0);
+                let mut s = style;
+                s.halign = egui::Align::Center;
                 ui.allocate_ui_with_layout(
                     Vec2::new(w, 0.0),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
                         ui.set_width(w);
-                        render_nodes(ui, c, style, rctx, spoiler_counter, atoms, action);
+                        render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
                     },
                 );
                 ui.end_row();
@@ -644,12 +646,14 @@ fn render_widget_node(
             BBCodeNode::Right(c) => {
                 ui.end_row();
                 let w = ui.available_width().max(40.0);
+                let mut s = style;
+                s.halign = egui::Align::Max;
                 ui.allocate_ui_with_layout(
                     Vec2::new(w, 0.0),
                     egui::Layout::top_down(egui::Align::Max),
                     |ui| {
                         ui.set_width(w);
-                        render_nodes(ui, c, style, rctx, spoiler_counter, atoms, action);
+                        render_nodes(ui, c, s, rctx, spoiler_counter, atoms, action);
                     },
                 );
                 ui.end_row();

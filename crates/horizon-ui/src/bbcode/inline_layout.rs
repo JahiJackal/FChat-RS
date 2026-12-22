@@ -15,6 +15,7 @@ pub struct TextStyleState {
     pub tags: StyleTags,
     pub scale: f32,
     pub override_color: Option<Color32>,
+    pub halign: Align,
 }
 
 impl Default for TextStyleState {
@@ -23,6 +24,7 @@ impl Default for TextStyleState {
             tags: StyleTags::default(),
             scale: 1.0,
             override_color: None,
+            halign: Align::Min,
         }
     }
 }
@@ -171,7 +173,7 @@ pub fn render_styled_text_run(
     atoms: &mut Vec<SelectableAtom>,
     interactive: bool,
 ) -> egui::Response {
-    let halign = ui.layout().horizontal_align();
+    let halign = run.first().map(|(_, s)| s.halign).unwrap_or(Align::Min);
     let avail_w = ui.available_width().max(24.0);
     let mut job = LayoutJob::default();
     job.wrap.max_width = avail_w;
