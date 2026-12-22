@@ -11,7 +11,7 @@ use crate::fonts::bold_font_family;
 use crate::media::ImageCache;
 use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
 use crate::theme::ThemePalette;
-use egui::{Color32, CornerRadius, RichText, ScrollArea, Sense, Stroke, Vec2};
+use egui::{Color32, CornerRadius, RichText, ScrollArea, Stroke, Vec2};
 use fchat_bbcode::{truncate_bbcode_safe, BBCodeParser};
 use fchat_core::ChatSession;
 use fchat_storage::{AdEntry, GeneralSettings};
@@ -245,6 +245,7 @@ pub fn show_ad_center(
                                                 palette.panel_bg
                                             };
 
+                                            let mut clicked_ctrl = false;
                                             let card_resp = egui::Frame::new()
                                                 .fill(fill)
                                                 .stroke(stroke)
@@ -254,7 +255,6 @@ pub fn show_ad_center(
                                                     ui.set_width(ui.available_width());
 
                                                     // Header row: Active/Off toggle pill + tag chips + dup/delete
-                                                    let mut clicked_ctrl = false;
                                                     ui.horizontal_wrapped(|ui| {
                                                         ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                                                         let (pill_lbl, pill_col) = if ad.disabled {
@@ -358,20 +358,19 @@ pub fn show_ad_center(
                                                         };
                                                         if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
                                                             forward_bbcode_action(act, actions);
+                                                            clicked_ctrl = true;
                                                         }
-                                                    }
-
-                                                    if !clicked_ctrl && ui.interact(ui.max_rect(), ui.id().with(("ad_sel", &ad.id)), Sense::click()).clicked() {
-                                                        select_ad = Some((
-                                                            ad.id.clone(),
-                                                            ad.tags.join(", "),
-                                                            ad.content.clone(),
-                                                        ));
                                                     }
                                                 })
                                                 .response;
 
-                                            if card_resp.interact(Sense::click()).clicked() && select_ad.is_none() {
+                                            // Select the ad when clicking anywhere on the card body without
+                                            // registering an overlapping Sense::click() that would steal hits
+                                            // from the ACTIVE/OFF, Dup, and Delete buttons.
+                                            let card_clicked = !clicked_ctrl
+                                                && ui.rect_contains_pointer(card_resp.rect)
+                                                && ui.input(|i| i.pointer.primary_clicked());
+                                            if card_clicked {
                                                 select_ad = Some((
                                                     ad.id.clone(),
                                                     ad.tags.join(", "),
