@@ -4296,7 +4296,11 @@ fn render_chat_view(
             let base_input_h = 74.0_f32;
             let max_input_h = base_input_h * 3.0;
             let draft_text = sess.active_conversation().entered_text();
-            let draft_wrap_w = (ui.available_width() - 32.0).max(120.0);
+            let input_scroll_reserve = ui.spacing().scroll.bar_width
+                + ui.spacing().scroll.bar_inner_margin
+                + ui.spacing().scroll.bar_outer_margin
+                + 4.0;
+            let draft_wrap_w = (ui.available_width() - 16.0 - input_scroll_reserve).max(120.0);
             let measured_text_h = if draft_text.is_empty() {
                 0.0
             } else {
@@ -5325,6 +5329,9 @@ fn render_chat_view(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.set_min_height((rem_h - 14.0).max(56.0));
+                    // Lock inner text width before ScrollArea so scrollbar visibility never shifts
+                    // wrap_width and causes sudden visual line breaks while typing.
+                    let input_inner_w = (ui.available_width() - input_scroll_reserve).max(120.0);
                     ScrollArea::vertical()
                         .id_salt(format!("chat_input_scroll:{conv_key}"))
                         .max_height((rem_h - 14.0).max(56.0))
@@ -5350,13 +5357,24 @@ fn render_chat_view(
                                 );
                                 ui.fonts(|f| f.layout_job(job))
                             };
-                            let avail_w = ui.available_width();
                             let buf = sess.active_conversation_mut().entered_text_mut();
+                            let return_key = if general.enter_send {
+                                Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::SHIFT,
+                                    egui::Key::Enter,
+                                ))
+                            } else {
+                                Some(egui::KeyboardShortcut::new(
+                                    egui::Modifiers::NONE,
+                                    egui::Key::Enter,
+                                ))
+                            };
                             let output = egui::TextEdit::multiline(buf)
                                 .id(text_edit_id)
                                 .frame(false)
-                                .desired_width(avail_w)
-                                .min_size(Vec2::new(avail_w, (rem_h - 16.0).max(54.0)))
+                                .desired_width(input_inner_w)
+                                .min_size(Vec2::new(input_inner_w, (rem_h - 16.0).max(54.0)))
+                                .return_key(return_key)
                                 .layouter(&mut layouter)
                                 .hint_text(if conv_kind == ConversationKind::Console {
                                     "Type a /command (e.g. /join Frontpage, /uptime)..."
