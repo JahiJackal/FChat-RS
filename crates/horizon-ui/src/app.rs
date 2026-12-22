@@ -142,6 +142,7 @@ enum BgResult {
         manual: bool,
         result: Result<Option<crate::updater::ReleaseInfo>, String>,
     },
+    UpdateInstallProgress(crate::updater::UpdateInstallPhase),
     SiteCountsLoaded(Result<fchat_protocol::SiteNoteCounts, String>),
 }
 
@@ -256,6 +257,7 @@ impl HorizonApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         let data_dir = default_data_dir();
+        crate::updater::install::cleanup_old_windows_binary();
         let settings_store = SettingsStore::new(data_dir.clone());
         let general = settings_store.load_general();
         crate::spellcheck::sync_dictionaries(
@@ -1080,6 +1082,7 @@ impl HorizonApp {
                 }
                 BgResult::UpdateCheckDone { manual, result } => {
                     self.modals.update_checker.checking = false;
+                    self.modals.update_checker.last_checked = Some(Instant::now());
                     match result {
                         Ok(Some(rel)) => {
                             let tag = rel.tag_name.clone();
@@ -1120,6 +1123,9 @@ impl HorizonApp {
                             }
                         }
                     }
+                }
+                BgResult::UpdateInstallProgress(phase) => {
+                    self.modals.update_checker.install_phase = phase;
                 }
                 BgResult::SiteCountsLoaded(res) => {
                     self.site_counts_syncing = false;
@@ -1166,6 +1172,7 @@ impl HorizonApp {
             return;
         }
         self.modals.update_checker.checking = true;
+        self.modals.update_checker.last_checked = Some(Instant::now());
         if manual {
             self.modals.update_checker.manual_status = None;
         }
@@ -1908,6 +1915,18 @@ impl eframe::App for HorizonApp {
             &self.emoji_cache,
             self.general.emoji_style,
         );
+        // Periodic background update check (every 4 hours while Feather stays open)
+        if self.general.check_for_updates
+            && !self.modals.update_checker.checking
+            && self
+                .modals
+                .update_checker
+                .last_checked
+                .map(|t| t.elapsed() >= Duration::from_secs(crate::updater::PERIODIC_UPDATE_CHECK_SECS))
+                .unwrap_or(false)
+        {
+            self.spawn_update_check(false);
+        }
         ctx.data_mut(|d| {
             d.insert_temp(
                 egui::Id::new("global_char_prefixes"),
@@ -2522,12 +2541,71 @@ impl eframe::App for HorizonApp {
         }
 
         // GitHub Release Update & Changelog Modal
-        match crate::updater::render_update_modal(ctx, &mut self.modals.update_checker, &palette) {
+        let connected_chars_count = self
+            .tabs
+            .iter()
+            .filter(|t| {
+                matches!(
+                    &t.mode,
+                    TabMode::Connected(s) if s.status == ConnectionStatus::Connected
+                )
+            })
+            .count();
+        match crate::updater::render_update_modal(
+            ctx,
+            &mut self.modals.update_checker,
+            connected_chars_count,
+            &palette,
+        ) {
             crate::updater::UpdateModalAction::OpenUrl(url) => {
                 let _ = open::that(url);
             }
             crate::updater::UpdateModalAction::SkipVersion(tag) => {
                 self.general.dismissed_update_version = Some(tag);
+            }
+            crate::updater::UpdateModalAction::StartSelfUpdate {
+                release,
+                target,
+                asset,
+            } => {
+                let tx = self.bg_tx.clone();
+                let egui_ctx = self.egui_ctx.clone();
+                let data_dir = default_data_dir();
+                let backup_dir = self.general.auto_backup.backup_dir.clone();
+                self.modals.update_checker.install_phase =
+                    crate::updater::UpdateInstallPhase::BackingUp;
+                self.rt.spawn(async move {
+                    crate::updater::install::run_self_update(
+                        release,
+                        target,
+                        asset,
+                        data_dir,
+                        backup_dir,
+                        move |phase| {
+                            let _ = tx.send(BgResult::UpdateInstallProgress(phase));
+                            egui_ctx.request_repaint();
+                        },
+                    )
+                    .await;
+                });
+            }
+            crate::updater::UpdateModalAction::RestartNow(relaunch_path) => {
+                self.settings_store.save_general(&self.general);
+                for tab in &mut self.tabs {
+                    if let TabMode::Connected(sess) = &mut tab.mode {
+                        sess.save_char_settings();
+                        sess.disconnect();
+                    }
+                }
+                match crate::updater::install::relaunch_binary(&relaunch_path) {
+                    Ok(()) => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(err) => {
+                        self.modals.update_checker.install_phase =
+                            crate::updater::UpdateInstallPhase::Failed(err);
+                    }
+                }
             }
             crate::updater::UpdateModalAction::None => {}
         }

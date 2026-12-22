@@ -1570,6 +1570,7 @@ dependencies = [
  "fchat-protocol",
  "fchat-storage",
  "futures-util",
+ "hex",
  "image",
  "notify-rust",
  "open",
@@ -1581,6 +1582,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "spellbook",
  "tokio",
  "tracing",
@@ -1588,6 +1590,7 @@ dependencies = [
  "url",
  "uuid",
  "winit",
+ "zip",
 ]
 
 [[package]]

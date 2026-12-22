@@ -1,4 +1,6 @@
-//! GitHub Releases update checker & Changelog notification modal.
+//! GitHub Releases update checker, changelog viewer, and in-app self-update modal.
+
+pub mod install;
 
 use crate::fonts::bold_font_family;
 use crate::modals::show_centered_modal;
@@ -6,9 +8,21 @@ use crate::theme::ThemePalette;
 use egui::{Color32, RichText, ScrollArea, Stroke, Vec2};
 use fchat_protocol::CLIENT_VERSION;
 use serde::Deserialize;
+use std::path::PathBuf;
+use std::time::Instant;
 
 const GITHUB_OWNER: &str = "JahiJackal";
 const GITHUB_REPO: &str = "Feather";
+
+/// Re-check GitHub Releases automatically every 4 hours while Feather stays open.
+pub const PERIODIC_UPDATE_CHECK_SECS: u64 = 4 * 60 * 60;
+
+#[derive(Debug, Clone)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub browser_download_url: String,
+    pub size: u64,
+}
 
 #[derive(Debug, Clone)]
 pub struct ReleaseInfo {
@@ -17,6 +31,34 @@ pub struct ReleaseInfo {
     pub changelog: String,
     pub html_url: String,
     pub published_date: Option<String>,
+    pub assets: Vec<ReleaseAsset>,
+    pub sha256sums_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub enum UpdateInstallPhase {
+    #[default]
+    Idle,
+    BackingUp,
+    Downloading {
+        downloaded: u64,
+        total: u64,
+    },
+    Verifying,
+    Installing,
+    ReadyToRestart {
+        relaunch_path: PathBuf,
+    },
+    Failed(String),
+}
+
+impl UpdateInstallPhase {
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            Self::BackingUp | Self::Downloading { .. } | Self::Verifying | Self::Installing
+        )
+    }
 }
 
 #[derive(Debug, Default)]
@@ -26,6 +68,16 @@ pub struct UpdateCheckerState {
     pub modal_open: bool,
     /// Feedback shown in Settings after a manual check ("You're up to date!" or error).
     pub manual_status: Option<(String, bool)>,
+    pub install_phase: UpdateInstallPhase,
+    pub last_checked: Option<Instant>,
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +90,8 @@ struct GhRelease {
     html_url: String,
     #[serde(default)]
     published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<GhAsset>,
 }
 
 /// Parse a semver string like `"v0.7.0"` or `"0.6.1-beta"` into `(major, minor, patch)`.
@@ -115,7 +169,6 @@ pub async fn check_latest_github_release() -> Result<Option<ReleaseInfo>, String
         return Ok(None);
     }
 
-    // Prefer the curated CHANGELOG.md section from the release tag; fall back to GitHub release body
     let raw_changelog_url = format!(
         "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/{}/CHANGELOG.md",
         gh.tag_name
@@ -148,12 +201,29 @@ pub async fn check_latest_github_release() -> Result<Option<ReleaseInfo>, String
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| format!("Feather {}", gh.tag_name));
 
+    let assets: Vec<ReleaseAsset> = gh
+        .assets
+        .into_iter()
+        .map(|a| ReleaseAsset {
+            name: a.name,
+            browser_download_url: a.browser_download_url,
+            size: a.size,
+        })
+        .collect();
+
+    let sha256sums_url = assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+        .map(|a| a.browser_download_url.clone());
+
     Ok(Some(ReleaseInfo {
         tag_name: gh.tag_name,
         title,
         changelog,
         html_url: gh.html_url,
         published_date,
+        assets,
+        sha256sums_url,
     }))
 }
 
@@ -161,12 +231,19 @@ pub enum UpdateModalAction {
     None,
     OpenUrl(String),
     SkipVersion(String),
+    StartSelfUpdate {
+        release: ReleaseInfo,
+        target: install::InstallTarget,
+        asset: ReleaseAsset,
+    },
+    RestartNow(PathBuf),
 }
 
-/// Render the centered "Update Available & Changelog" modal.
+/// Render the centered "Update Available & Changelog" modal with optional one-click self-update.
 pub fn render_update_modal(
     ctx: &egui::Context,
     state: &mut UpdateCheckerState,
+    connected_chars_count: usize,
     palette: &ThemePalette,
 ) -> UpdateModalAction {
     if !state.modal_open {
@@ -177,12 +254,13 @@ pub fn render_update_modal(
         return UpdateModalAction::None;
     };
 
+    let self_update_target = install::detect_install_target(&rel);
     let mut action = UpdateModalAction::None;
     let mut open = true;
     let mut close_clicked = false;
     let screen = ctx.screen_rect();
     let modal_w = (screen.width() * 0.72).clamp(520.0, 680.0);
-    let modal_h = (screen.height() * 0.76).clamp(420.0, 580.0);
+    let modal_h = (screen.height() * 0.78).clamp(440.0, 600.0);
 
     show_centered_modal(
         ctx,
@@ -230,7 +308,9 @@ pub fn render_update_modal(
             );
             ui.add_space(4.0);
 
-            let scroll_h = (ui.available_height() - 48.0).max(160.0);
+            let has_status_banner = !matches!(state.install_phase, UpdateInstallPhase::Idle);
+            let footer_reserve = if has_status_banner { 112.0 } else { 52.0 };
+            let scroll_h = (ui.available_height() - footer_reserve).max(140.0);
             let scroll_reserve = ui.spacing().scroll.bar_width
                 + ui.spacing().scroll.bar_inner_margin
                 + ui.spacing().scroll.bar_outer_margin
@@ -252,33 +332,164 @@ pub fn render_update_modal(
                         });
                 });
 
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("🌐 Open Release Page")
-                                .strong()
-                                .color(Color32::WHITE),
+            // Live download / verify / install progress or restart banner
+            match &state.install_phase {
+                UpdateInstallPhase::Idle => {}
+                UpdateInstallPhase::BackingUp => {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("Creating pre-update backup of settings...")
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    });
+                }
+                UpdateInstallPhase::Downloading { downloaded, total } => {
+                    ui.add_space(8.0);
+                    let frac = if *total > 0 {
+                        (*downloaded as f32 / *total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let dl_mb = *downloaded as f64 / (1024.0 * 1024.0);
+                    let tot_mb = *total as f64 / (1024.0 * 1024.0);
+                    let label = if *total > 0 {
+                        format!(
+                            "Downloading update... {dl_mb:.1} / {tot_mb:.1} MB ({:.0}%)",
+                            frac * 100.0
                         )
-                        .fill(palette.accent)
-                        .min_size(Vec2::new(165.0, 30.0)),
-                    )
-                    .clicked()
-                {
-                    action = UpdateModalAction::OpenUrl(rel.html_url.clone());
+                    } else {
+                        format!("Downloading update... {dl_mb:.1} MB")
+                    };
+                    ui.add(egui::ProgressBar::new(frac).text(label).animate(true));
+                }
+                UpdateInstallPhase::Verifying => {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("Verifying SHA-256 checksum...")
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    });
+                }
+                UpdateInstallPhase::Installing => {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("Applying update...")
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    });
+                }
+                UpdateInstallPhase::ReadyToRestart { .. } => {
+                    ui.add_space(8.0);
+                    let msg = if connected_chars_count > 0 {
+                        format!(
+                            "Update installed! Restart Feather to finish ({connected_chars_count} connected character{} will disconnect).",
+                            if connected_chars_count == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        "Update installed! Restart Feather to run the new version.".to_string()
+                    };
+                    ui.label(
+                        RichText::new(msg)
+                            .small()
+                            .family(bold_font_family())
+                            .color(palette.success),
+                    );
+                }
+                UpdateInstallPhase::Failed(err) => {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!("Update failed: {err}"))
+                            .small()
+                            .color(palette.danger),
+                    );
+                }
+            }
+
+            ui.add_space(10.0);
+            let is_busy = state.install_phase.is_busy();
+            ui.horizontal(|ui| {
+                if let UpdateInstallPhase::ReadyToRestart { relaunch_path } = &state.install_phase {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("↻ Restart Feather Now")
+                                    .family(bold_font_family())
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(palette.success)
+                            .min_size(Vec2::new(175.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        action = UpdateModalAction::RestartNow(relaunch_path.clone());
+                    }
+                } else if let Some((target, asset)) = self_update_target {
+                    let btn_txt = if matches!(state.install_phase, UpdateInstallPhase::Failed(_)) {
+                        "↻ Retry Download & Install"
+                    } else {
+                        "⬇ Download & Install"
+                    };
+                    if ui
+                        .add_enabled(
+                            !is_busy,
+                            egui::Button::new(
+                                RichText::new(btn_txt)
+                                    .family(bold_font_family())
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(palette.accent)
+                            .min_size(Vec2::new(175.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        action = UpdateModalAction::StartSelfUpdate {
+                            release: rel.clone(),
+                            target,
+                            asset,
+                        };
+                    }
+                    if ui.button("🌐 Release Page").clicked() {
+                        action = UpdateModalAction::OpenUrl(rel.html_url.clone());
+                    }
+                } else {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("🌐 Open Release Page")
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(palette.accent)
+                            .min_size(Vec2::new(165.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        action = UpdateModalAction::OpenUrl(rel.html_url.clone());
+                    }
                 }
 
-                if ui.button("Remind Me Later").clicked() {
+                if ui.add_enabled(!is_busy, egui::Button::new("Remind Me Later")).clicked() {
                     close_clicked = true;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button(
-                            RichText::new("Skip This Version")
-                                .small()
-                                .color(palette.text_muted),
+                        .add_enabled(
+                            !is_busy,
+                            egui::Button::new(
+                                RichText::new("Skip This Version")
+                                    .small()
+                                    .color(palette.text_muted),
+                            ),
                         )
                         .clicked()
                     {
@@ -290,7 +501,9 @@ pub fn render_update_modal(
         },
     );
 
-    if !open || close_clicked || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if (!open || close_clicked || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        && !state.install_phase.is_busy()
+    {
         state.modal_open = false;
     }
 

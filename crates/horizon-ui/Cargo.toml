@@ -34,6 +34,9 @@ uuid.workspace = true
 rfd.workspace = true
 directories.workspace = true
 url.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zip.workspace = true
 spellbook = "0.4"
 resvg = { version = "0.45", default-features = false }
 
