@@ -271,20 +271,18 @@ pub fn render_guestbook_tab(
                             } else {
                                 poster_col
                             };
-                            let name_resp = ui.add(
-                                egui::Label::new(crate::theme::character_name_layout_job(
-                                    "",
-                                    &poster_name,
-                                    "",
-                                    poster_vanished,
-                                    general.character_prefix(&poster_name),
-                                    poster_display_col,
-                                    general.font_size + 1.0,
-                                    true,
-                                    false,
-                                ))
-                                .selectable(false)
-                                .sense(Sense::click()),
+                            let name_resp = crate::emoji::render::add_character_name_with_emojis(
+                                ui,
+                                "",
+                                &poster_name,
+                                "",
+                                poster_vanished,
+                                general.character_prefix(&poster_name),
+                                poster_display_col,
+                                general.font_size + 1.0,
+                                true,
+                                false,
+                                Sense::click(),
                             );
                             check_character_hover(ui, &name_resp, &poster_name);
                             if name_resp.clicked() {

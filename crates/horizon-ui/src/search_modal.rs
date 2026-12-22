@@ -622,22 +622,20 @@ fn render_search_results_view(
                                         } else {
                                             String::new()
                                         };
-                                        let nr = ui.add(
-                                            egui::Label::new(
-                                                crate::theme::character_name_layout_job(
-                                                    &g_mark,
-                                                    name,
-                                                    "",
-                                                    false,
-                                                    general.character_prefix(name),
-                                                    name_col,
-                                                    (general.font_size + 1.0).max(14.0),
-                                                    true,
-                                                    false,
-                                                ),
-                                            )
-                                            .sense(egui::Sense::click()),
-                                        );
+                                        let nr =
+                                            crate::emoji::render::add_character_name_with_emojis(
+                                                ui,
+                                                &g_mark,
+                                                name,
+                                                "",
+                                                false,
+                                                general.character_prefix(name),
+                                                name_col,
+                                                (general.font_size + 1.0).max(14.0),
+                                                true,
+                                                false,
+                                                egui::Sense::click(),
+                                            );
                                         if nr.clicked() {
                                             actions.push(ModalAction::OpenProfile(name.clone()));
                                         } else if nr.secondary_clicked() {
@@ -854,21 +852,18 @@ fn render_search_results_view(
                                 } else {
                                     String::new()
                                 };
-                                let nr = ui.add(
-                                    egui::Label::new(
-                                        crate::theme::character_name_layout_job(
-                                            &g_mark,
-                                            name,
-                                            "",
-                                            false,
-                                            general.character_prefix(name),
-                                            name_col,
-                                            general.font_size,
-                                            true,
-                                            false,
-                                        ),
-                                    )
-                                    .sense(egui::Sense::click()),
+                                let nr = crate::emoji::render::add_character_name_with_emojis(
+                                    ui,
+                                    &g_mark,
+                                    name,
+                                    "",
+                                    false,
+                                    general.character_prefix(name),
+                                    name_col,
+                                    general.font_size,
+                                    true,
+                                    false,
+                                    egui::Sense::click(),
                                 );
                                 if nr.clicked() {
                                     actions.push(ModalAction::OpenProfile(name.clone()));

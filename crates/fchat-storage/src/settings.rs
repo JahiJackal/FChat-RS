@@ -47,6 +47,62 @@ impl ThemeKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum EmojiStyle {
+    #[default]
+    FluentFlat,
+    Fluent3d,
+    Twemoji,
+    NotoColor,
+    OpenMojiColor,
+    OpenMojiBlack,
+    NotoMono,
+}
+
+impl EmojiStyle {
+    pub const ALL: [EmojiStyle; 7] = [
+        EmojiStyle::FluentFlat,
+        EmojiStyle::Fluent3d,
+        EmojiStyle::Twemoji,
+        EmojiStyle::NotoColor,
+        EmojiStyle::OpenMojiColor,
+        EmojiStyle::OpenMojiBlack,
+        EmojiStyle::NotoMono,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::FluentFlat => "Microsoft Fluent (Flat)",
+            Self::Fluent3d => "Microsoft Fluent (3D)",
+            Self::Twemoji => "Twemoji (Discord / Twitter)",
+            Self::NotoColor => "Google Noto Color",
+            Self::OpenMojiColor => "OpenMoji Color",
+            Self::OpenMojiBlack => "OpenMoji Black (Tinted)",
+            Self::NotoMono => "Noto Emoji (Monochrome)",
+        }
+    }
+
+    pub fn cache_key(&self) -> &'static str {
+        match self {
+            Self::FluentFlat => "fluent_flat",
+            Self::Fluent3d => "fluent_3d",
+            Self::Twemoji => "twemoji",
+            Self::NotoColor => "noto_color",
+            Self::OpenMojiColor => "openmoji_color",
+            Self::OpenMojiBlack => "openmoji_black",
+            Self::NotoMono => "noto_mono",
+        }
+    }
+
+    pub fn is_tinted_mono(&self) -> bool {
+        matches!(self, Self::OpenMojiBlack)
+    }
+
+    pub fn uses_font_only(&self) -> bool {
+        matches!(self, Self::NotoMono)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ColorblindMode {
     #[default]
@@ -370,6 +426,7 @@ pub struct GeneralSettings {
     pub save_login: bool,
     pub auto_login: bool,
     pub theme: ThemeKind,
+    pub emoji_style: EmojiStyle,
     pub colorblind_mode: ColorblindMode,
     pub layout_mode: ChatLayoutMode,
     pub message_grouping: bool,
@@ -430,6 +487,7 @@ impl Default for GeneralSettings {
             save_login: true,
             auto_login: false,
             theme: ThemeKind::DefaultNavy,
+            emoji_style: EmojiStyle::default(),
             colorblind_mode: ColorblindMode::None,
             layout_mode: ChatLayoutMode::Modern,
             message_grouping: true,

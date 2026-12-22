@@ -321,16 +321,25 @@ pub fn render_character_hover_card(
         is_vanished,
         general.character_prefix(display_name),
     );
-    let name_g = layout_wrapped_line(
-        ctx,
-        &formatted_name,
-        FontId::new((general.font_size + 2.0).clamp(14.0, 20.0), bold_font_family()),
-        name_color,
-        false,
-        text_w,
-    );
-    painter.galley(Pos2::new(text_x, col_y), name_g.clone(), name_color);
-    col_y += name_g.size().y + 3.0;
+    let name_font = FontId::new((general.font_size + 2.0).clamp(14.0, 20.0), bold_font_family());
+    if !crate::emoji::cache::current_emoji_style(ctx).uses_font_only()
+        && crate::emoji::contains_emoji(&formatted_name)
+    {
+        let painted = crate::emoji::render::paint_single_line_with_emojis(
+            ctx,
+            &painter,
+            Pos2::new(text_x, col_y),
+            &formatted_name,
+            &name_font,
+            name_color,
+            false,
+        );
+        col_y += painted.y + 3.0;
+    } else {
+        let name_g = layout_wrapped_line(ctx, &formatted_name, name_font, name_color, false, text_w);
+        painter.galley(Pos2::new(text_x, col_y), name_g.clone(), name_color);
+        col_y += name_g.size().y + 3.0;
+    }
 
     // Status + Gender line
     let mut sg_job = LayoutJob::default();

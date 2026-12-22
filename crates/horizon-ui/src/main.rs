@@ -11,6 +11,7 @@ mod cache;
 mod char_select;
 mod chat;
 mod chat_overlays;
+mod emoji;
 mod fonts;
 mod friend_modal;
 mod guestbook_tab;

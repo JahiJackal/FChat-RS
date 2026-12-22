@@ -930,7 +930,8 @@ fn show_profile_viewer(
                         } else {
                             palette.text_primary
                         };
-                        ui.label(crate::theme::character_name_layout_job(
+                        crate::emoji::render::add_character_name_with_emojis(
+                            ui,
                             "",
                             &target,
                             "",
@@ -940,7 +941,8 @@ fn show_profile_viewer(
                             general.font_size + 4.0,
                             true,
                             false,
-                        ));
+                            egui::Sense::hover(),
+                        );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -1279,22 +1281,18 @@ fn show_profile_viewer(
                                                                 egui::Sense::empty(),
                                                             );
                                                         }
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                crate::theme::character_name_layout_job(
-                                                                    "",
-                                                                    alt,
-                                                                    "",
-                                                                    general.is_vanished(alt),
-                                                                    general.character_prefix(alt),
-                                                                    alt_col,
-                                                                    (general.font_size * 0.85).max(11.0),
-                                                                    false,
-                                                                    false,
-                                                                ),
-                                                            )
-                                                            .truncate()
-                                                            .sense(egui::Sense::click()),
+                                                        crate::emoji::render::add_character_name_with_emojis(
+                                                            ui,
+                                                            "",
+                                                            alt,
+                                                            "",
+                                                            general.is_vanished(alt),
+                                                            general.character_prefix(alt),
+                                                            alt_col,
+                                                            (general.font_size * 0.85).max(11.0),
+                                                            false,
+                                                            false,
+                                                            egui::Sense::click(),
                                                         )
                                                     })
                                                     .inner;
@@ -3310,7 +3308,8 @@ fn show_recent_conversations(
                                             }
                                             ui.vertical(|ui| {
                                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                                ui.label(crate::theme::character_name_layout_job(
+                                                crate::emoji::render::add_character_name_with_emojis(
+                                                    ui,
                                                     "",
                                                     name,
                                                     "",
@@ -3324,7 +3323,8 @@ fn show_recent_conversations(
                                                     general.font_size,
                                                     true,
                                                     false,
-                                                ));
+                                                    egui::Sense::hover(),
+                                                );
                                                 ui.label(
                                                     RichText::new(format!(
                                                         "{} {}",

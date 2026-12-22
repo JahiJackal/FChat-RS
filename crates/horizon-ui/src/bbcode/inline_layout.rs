@@ -173,6 +173,89 @@ pub fn render_styled_text_run(
     atoms: &mut Vec<SelectableAtom>,
     interactive: bool,
 ) -> egui::Response {
+    let uses_inline_emoji = !crate::emoji::cache::current_emoji_style(ui.ctx()).uses_font_only()
+        && run.iter().any(|(t, _)| crate::emoji::contains_emoji(t));
+
+    if !uses_inline_emoji {
+        return render_plain_styled_text_run(ui, run, palette, base_font_size, atoms, interactive);
+    }
+
+    let mut pending_text: Vec<(&str, TextStyleState)> = Vec::new();
+    let mut last_resp: Option<egui::Response> = None;
+
+    for &(text, style) in run {
+        if text.is_empty() {
+            continue;
+        }
+        for seg in crate::emoji::split_text_and_emojis(text) {
+            match seg {
+                crate::emoji::TextOrEmoji::Text(t) => {
+                    if !t.is_empty() {
+                        pending_text.push((t, style));
+                    }
+                }
+                crate::emoji::TextOrEmoji::Emoji(em) => {
+                    if !pending_text.is_empty() {
+                        let r = render_plain_styled_text_run(
+                            ui,
+                            &pending_text,
+                            palette,
+                            base_font_size,
+                            atoms,
+                            interactive,
+                        );
+                        last_resp = Some(match last_resp {
+                            Some(prev) => prev.union(r),
+                            None => r,
+                        });
+                        pending_text.clear();
+                    }
+                    let fmt = text_format_for_style(style, palette, base_font_size);
+                    let em_resp =
+                        crate::emoji::render::add_inline_emoji(ui, em, fmt.font_id, fmt.color);
+                    if interactive {
+                        atoms.push(SelectableAtom::Atomic {
+                            rect: em_resp.rect,
+                            bbcode: em.to_string(),
+                        });
+                    }
+                    last_resp = Some(match last_resp {
+                        Some(prev) => prev.union(em_resp),
+                        None => em_resp,
+                    });
+                }
+            }
+        }
+    }
+
+    if !pending_text.is_empty() {
+        let r = render_plain_styled_text_run(
+            ui,
+            &pending_text,
+            palette,
+            base_font_size,
+            atoms,
+            interactive,
+        );
+        last_resp = Some(match last_resp {
+            Some(prev) => prev.union(r),
+            None => r,
+        });
+    }
+
+    last_resp.unwrap_or_else(|| {
+        render_plain_styled_text_run(ui, &[], palette, base_font_size, atoms, interactive)
+    })
+}
+
+fn render_plain_styled_text_run(
+    ui: &mut Ui,
+    run: &[(&str, TextStyleState)],
+    palette: &ThemePalette,
+    base_font_size: f32,
+    atoms: &mut Vec<SelectableAtom>,
+    interactive: bool,
+) -> egui::Response {
     let halign = run.first().map(|(_, s)| s.halign).unwrap_or(Align::Min);
     let avail_w = ui.available_width().max(24.0);
     let mut job = LayoutJob::default();

@@ -305,20 +305,18 @@ pub fn render_featured_friend_card(
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let leading = format!("{rank_icon}{g_mark}");
-                    ui.add(
-                        egui::Label::new(crate::theme::character_name_layout_job(
-                            &leading,
-                            &ch.name,
-                            "",
-                            false,
-                            general.character_prefix(&ch.name),
-                            name_color,
-                            (general.font_size * 0.96).max(12.0),
-                            false,
-                            false,
-                        ))
-                        .truncate()
-                        .selectable(false),
+                    crate::emoji::render::add_character_name_with_emojis(
+                        ui,
+                        &leading,
+                        &ch.name,
+                        "",
+                        false,
+                        general.character_prefix(&ch.name),
+                        name_color,
+                        (general.font_size * 0.96).max(12.0),
+                        false,
+                        false,
+                        Sense::hover(),
                     );
                     let status_sub = if !ch.status_text.is_empty() {
                         let plain = fchat_bbcode::strip_bbcode_for_notification(&ch.status_text);
@@ -426,20 +424,18 @@ pub fn render_user_list_row(
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         let leading = format!("{rank_icon}{g_mark}");
-                        ui.add(
-                            egui::Label::new(crate::theme::character_name_layout_job(
-                                &leading,
-                                &ch.name,
-                                "",
-                                false,
-                                general.character_prefix(&ch.name),
-                                name_color,
-                                (general.font_size * 0.94).max(11.5),
-                                false,
-                                false,
-                            ))
-                            .truncate()
-                            .selectable(false),
+                        crate::emoji::render::add_character_name_with_emojis(
+                            ui,
+                            &leading,
+                            &ch.name,
+                            "",
+                            false,
+                            general.character_prefix(&ch.name),
+                            name_color,
+                            (general.font_size * 0.94).max(11.5),
+                            false,
+                            false,
+                            Sense::hover(),
                         );
                     },
                 );

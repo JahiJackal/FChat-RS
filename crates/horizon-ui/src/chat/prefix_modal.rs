@@ -4,7 +4,7 @@
 use crate::fonts::bold_font_family;
 use crate::media::ImageCache;
 use crate::modals::{show_centered_modal, ActiveModal, ModalAction, ModalStates};
-use crate::theme::{character_name_layout_job, ThemePalette};
+use crate::theme::ThemePalette;
 use egui::{Color32, CornerRadius, RichText, Stroke};
 use fchat_core::ChatSession;
 use fchat_protocol::Gender;
@@ -136,7 +136,8 @@ pub fn show_character_prefix_modal(
                                         .small()
                                         .color(palette.text_muted),
                                 );
-                                ui.label(character_name_layout_job(
+                                crate::emoji::render::add_character_name_with_emojis(
+                                    ui,
                                     "",
                                     &target,
                                     "",
@@ -146,7 +147,8 @@ pub fn show_character_prefix_modal(
                                     general.font_size,
                                     false,
                                     false,
-                                ));
+                                    egui::Sense::hover(),
+                                );
                             });
                         });
                 });

@@ -26,20 +26,16 @@ pub fn clickable_character_name(
     italics: bool,
     always_underline: bool,
 ) -> egui::Response {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
+    let font_id = egui::FontId::new(font_size, bold_font_family());
+    let text_size = crate::emoji::render::measure_single_line_with_emojis(
+        ui.ctx(),
         display_text,
-        0.0,
-        egui::text::TextFormat {
-            font_id: egui::FontId::new(font_size, bold_font_family()),
-            color,
-            italics,
-            ..Default::default()
-        },
+        &font_id,
+        color,
+        italics,
     );
-    let galley = ui.fonts(|f| f.layout_job(job));
     let pad = Vec2::new(4.0, 1.5);
-    let desired = galley.size() + pad * 2.0;
+    let desired = text_size + pad * 2.0;
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     let hovered = resp.hovered();
@@ -70,8 +66,16 @@ pub fn clickable_character_name(
         );
     }
 
-    let text_pos = Pos2::new(rect.min.x + pad.x, rect.center().y - galley.size().y * 0.5);
-    ui.painter().galley(text_pos, galley.clone(), color);
+    let text_pos = Pos2::new(rect.min.x + pad.x, rect.center().y - text_size.y * 0.5);
+    let painted_sz = crate::emoji::render::paint_single_line_with_emojis(
+        ui.ctx(),
+        ui.painter(),
+        text_pos,
+        display_text,
+        &font_id,
+        color,
+        italics,
+    );
 
     if always_underline || hov_t > 0.05 {
         let u_alpha = if always_underline {
@@ -80,11 +84,11 @@ pub fn clickable_character_name(
             (225.0 * hov_t) as u8
         };
         let u_col = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), u_alpha);
-        let y = (text_pos.y + galley.size().y - 1.0).min(rect.max.y - 1.0);
+        let y = (text_pos.y + painted_sz.y - 1.0).min(rect.max.y - 1.0);
         ui.painter().line_segment(
             [
                 Pos2::new(text_pos.x, y),
-                Pos2::new(text_pos.x + galley.size().x, y),
+                Pos2::new(text_pos.x + painted_sz.x, y),
             ],
             Stroke::new(1.2_f32, u_col),
         );

@@ -197,6 +197,7 @@ pub struct HorizonApp {
     /// Shared per-host server state (`characters` & `user_ads`) reused across all character tabs.
     shared_servers: HashMap<String, fchat_core::SharedServerState>,
     images: ImageCache,
+    emoji_cache: std::sync::Arc<crate::emoji::cache::EmojiCache>,
     uploader: ImageUploadManager,
 
     tabs: Vec<AppTab>,
@@ -273,6 +274,10 @@ impl HorizonApp {
             rt.handle().clone(),
             data_dir.join("cache"),
         );
+        let emoji_cache = std::sync::Arc::new(crate::emoji::cache::EmojiCache::new(
+            data_dir.clone(),
+            rt.handle().clone(),
+        ));
         let (bg_tx, bg_rx) = mpsc::unbounded_channel();
 
         let saved_pw = if general.save_login && !general.account.is_empty() {
@@ -326,6 +331,7 @@ impl HorizonApp {
             ad_coordinator: GlobalAdCoordinator::new(),
             shared_servers: HashMap::new(),
             images,
+            emoji_cache,
             uploader: ImageUploadManager::new(),
             tabs: vec![initial_tab],
             active_tab_idx: 0,
@@ -1896,7 +1902,12 @@ impl HorizonApp {
 
 impl eframe::App for HorizonApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Expose custom global character name prefixes to BBCode [user] renderers.
+        // Expose custom global character name prefixes and emoji cache/style to UI renderers.
+        crate::emoji::cache::install_emoji_context(
+            ctx,
+            &self.emoji_cache,
+            self.general.emoji_style,
+        );
         ctx.data_mut(|d| {
             d.insert_temp(
                 egui::Id::new("global_char_prefixes"),
@@ -3686,8 +3697,9 @@ fn render_chat_view(
                                                 )
                                             };
                                             let heading_sz = (general.font_size + 4.0).max(17.0);
-                                            let name_resp = ui.link(
-                                                crate::theme::character_name_layout_job(
+                                            let name_resp =
+                                                crate::emoji::render::add_character_name_with_emojis(
+                                                    ui,
                                                     "",
                                                     partner,
                                                     "",
@@ -3697,8 +3709,9 @@ fn render_chat_view(
                                                     heading_sz,
                                                     false,
                                                     false,
-                                                ),
-                                            );
+                                                    Sense::click(),
+                                                )
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand);
                                             check_character_hover(ui, &name_resp, partner);
                                             if name_resp.clicked() {
                                                 actions.push(ModalAction::OpenProfile(partner.clone()));

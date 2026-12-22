@@ -635,20 +635,18 @@ pub fn render_pm_card(
     );
     text_ui.set_clip_rect(ui.clip_rect().intersect(text_rect));
     text_ui.spacing_mut().item_spacing.y = 2.0;
-    text_ui.add(
-        egui::Label::new(crate::theme::character_name_layout_job(
-            pin_mark,
-            display_name,
-            &unread_suffix,
-            partner_vanished,
-            general.character_prefix(partner),
-            effective_name_color,
-            name_font_sz,
-            false,
-            false,
-        ))
-        .truncate()
-        .selectable(false),
+    crate::emoji::render::add_character_name_with_emojis(
+        &mut text_ui,
+        pin_mark,
+        display_name,
+        &unread_suffix,
+        partner_vanished,
+        general.character_prefix(partner),
+        effective_name_color,
+        name_font_sz,
+        false,
+        false,
+        Sense::hover(),
     );
     text_ui.add(
         egui::Label::new(

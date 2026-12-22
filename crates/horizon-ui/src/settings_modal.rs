@@ -7,7 +7,7 @@ use crate::theme::ThemePalette;
 use egui::{Color32, RichText, ScrollArea, Sense, Stroke, Vec2};
 use fchat_core::SoundId;
 use fchat_protocol::CLIENT_VERSION;
-use fchat_storage::{ChatLayoutMode, ColorblindMode, GeneralSettings, ThemeKind};
+use fchat_storage::{ChatLayoutMode, ColorblindMode, EmojiStyle, GeneralSettings, ThemeKind};
 use std::path::PathBuf;
 
 const SETTINGS_CATEGORIES: [(usize, &str); 6] = [
@@ -243,6 +243,33 @@ fn render_appearance_tab(
                     ui.selectable_value(&mut general.theme, t, t.label());
                 }
             });
+    });
+    ui.horizontal(|ui| {
+        ui.label("Emoji Style:");
+        egui::ComboBox::from_id_salt("set_emoji_style_cb")
+            .selected_text(general.emoji_style.label())
+            .show_ui(ui, |ui| {
+                for style in EmojiStyle::ALL {
+                    ui.selectable_value(&mut general.emoji_style, style, style.label());
+                }
+            });
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            RichText::new("Preview:")
+                .small()
+                .color(palette.text_muted),
+        );
+        for em in ["👑", "🔥", "✨", "💎", "🌙", "⚡", "🎀", "🐾", "😍", "🦊", "🐺", "💜"] {
+            crate::emoji::render::add_inline_emoji_for_style(
+                ui,
+                general.emoji_style,
+                em,
+                20.0,
+                palette.text_primary,
+            );
+        }
     });
     ui.horizontal(|ui| {
         ui.label("Colorblind Mode:");
