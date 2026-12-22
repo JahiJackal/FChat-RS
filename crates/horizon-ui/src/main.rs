@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ads;
 mod app;
 mod audio;
 mod backup_modal;

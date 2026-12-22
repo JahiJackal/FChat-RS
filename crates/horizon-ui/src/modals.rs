@@ -1,5 +1,5 @@
 use crate::bbcode_render::{
-    intercept_bbcode_url_paste, render_bbcode, BBCodeAction, BBCodeRenderCtx,
+    render_bbcode, BBCodeAction, BBCodeRenderCtx,
 };
 use crate::fonts::{bold_font_family, SystemFont};
 use crate::media::{add_avatar_image, ImageCache};
@@ -16,13 +16,12 @@ use fchat_protocol::{
     Status,
 };
 use fchat_storage::{
-    AdEntry, BackupArchiveEntry, BackupExportOptions, BackupExportReport, BackupImportOptions,
+    BackupArchiveEntry, BackupExportOptions, BackupExportReport, BackupImportOptions,
     BackupImportReport, BackupInspection, ConversationSettings, GeneralSettings,
     LocalBackupInventory, LogRecord, LogStore, TriState,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveModal {
@@ -413,12 +412,21 @@ pub fn render_modals(
         }
         ActiveModal::AdCenter => {
             if let Some(sess) = session {
-                show_ad_center(ctx, modals, sess, palette);
+                crate::ads::show_ad_center(
+                    ctx,
+                    modals,
+                    sess,
+                    general,
+                    palette,
+                    images,
+                    revealed_spoilers,
+                    &mut actions,
+                );
             }
         }
         ActiveModal::AdLauncher => {
             if let Some(sess) = session {
-                show_ad_launcher(ctx, modals, sess, palette);
+                crate::ads::show_ad_launcher(ctx, modals, sess, palette);
             }
         }
         ActiveModal::StatusSwitcher => {
@@ -1812,214 +1820,6 @@ fn render_sidebar_quick_info(
     );
     ui.add(egui::Label::new(RichText::new(value).small().color(palette.text_primary)).wrap());
     ui.add_space(4.0);
-}
-
-fn show_ad_center(
-    ctx: &egui::Context,
-    modals: &mut ModalStates,
-    sess: &mut ChatSession,
-    palette: &ThemePalette,
-) {
-    let mut open = true;
-    show_centered_modal(
-        ctx,
-        "ad_center",
-        "Ad Center",
-        [740.0, 560.0],
-        palette,
-        &mut open,
-        |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("+ New Ad").clicked() {
-                    let id = Uuid::new_v4().to_string();
-                    sess.char_settings.ads.push(AdEntry {
-                        id: id.clone(),
-                        disabled: false,
-                        tags: vec!["default".into()],
-                        content: String::new(),
-                    });
-                    modals.ad_edit_id = Some(id);
-                    modals.ad_edit_tags = "default".into();
-                    modals.ad_edit_content.clear();
-                    sess.save_char_settings();
-                }
-                if ui.button("🚀 Open Ad Launcher").clicked() {
-                    modals.active = ActiveModal::AdLauncher;
-                }
-            });
-            ui.separator();
-
-            ui.columns(2, |cols| {
-                ScrollArea::vertical().max_height(430.0).show(&mut cols[0], |ui| {
-                    let mut remove_idx = None;
-                    for (idx, ad) in sess.char_settings.ads.iter_mut().enumerate() {
-                        let selected = modals.ad_edit_id.as_deref() == Some(ad.id.as_str());
-                        egui::Frame::new()
-                            .fill(if selected { palette.accent } else { palette.panel_bg })
-                            .inner_margin(egui::Margin::symmetric(8, 6))
-                            .corner_radius(4.0)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut ad.disabled, "Off");
-                                    let preview = ad.content.chars().take(40).collect::<String>();
-                                    let label = if preview.is_empty() { "(empty ad)".into() } else { preview };
-                                    if ui.selectable_label(selected, label).clicked() {
-                                        modals.ad_edit_id = Some(ad.id.clone());
-                                        modals.ad_edit_tags = ad.tags.join(", ");
-                                        modals.ad_edit_content = ad.content.clone();
-                                    }
-                                    if ui.small_button("🗑").clicked() {
-                                        remove_idx = Some(idx);
-                                    }
-                                });
-                                ui.label(RichText::new(format!("Tags: {}", ad.tags.join(", "))).small().color(palette.text_muted));
-                            });
-                        ui.add_space(4.0);
-                    }
-                    if let Some(i) = remove_idx {
-                        sess.char_settings.ads.remove(i);
-                        modals.ad_edit_id = None;
-                        sess.save_char_settings();
-                    }
-                });
-
-                cols[1].vertical(|ui| {
-                    if let Some(edit_id) = modals.ad_edit_id.clone() {
-                        ui.label("Tags (comma-separated):");
-                        ui.add(egui::TextEdit::singleline(&mut modals.ad_edit_tags).desired_width(f32::INFINITY));
-                        ui.label(format!("Ad BBCode ({} / {} bytes):", modals.ad_edit_content.len(), sess.vars.lfrp_max));
-                        let ad_edit_id = egui::Id::new("ad_center_bbcode_input");
-                        intercept_bbcode_url_paste(ui.ctx(), ad_edit_id, &mut modals.ad_edit_content);
-                        ui.add(
-                            egui::TextEdit::multiline(&mut modals.ad_edit_content)
-                                .id(ad_edit_id)
-                                .desired_rows(12)
-                                .desired_width(f32::INFINITY),
-                        );
-                        if ui.button("💾 Save Ad").clicked() {
-                            if let Some(ad) = sess.char_settings.ads.iter_mut().find(|a| a.id == edit_id) {
-                                let tags: Vec<String> = modals
-                                    .ad_edit_tags
-                                    .split(',')
-                                    .map(|s| s.trim().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .collect();
-                                ad.tags = if tags.is_empty() { vec!["default".into()] } else { tags };
-                                ad.content = modals.ad_edit_content.clone();
-                                sess.save_char_settings();
-                            }
-                        }
-                    } else {
-                        ui.label(RichText::new("Select an ad on the left or click '+ New Ad'.").color(palette.text_muted));
-                    }
-                });
-            });
-        });
-
-    if !open {
-        modals.active = ActiveModal::None;
-    }
-}
-
-fn show_ad_launcher(
-    ctx: &egui::Context,
-    modals: &mut ModalStates,
-    sess: &mut ChatSession,
-    palette: &ThemePalette,
-) {
-    let mut open = true;
-    show_centered_modal(
-        ctx,
-        "ad_launcher",
-        "Ad Launcher",
-        [620.0, 500.0],
-        palette,
-        &mut open,
-        |ui| {
-            let mut all_tags: Vec<String> = sess
-                .char_settings
-                .ads
-                .iter()
-                .filter(|a| !a.disabled)
-                .flat_map(|a| a.tags.iter().cloned())
-                .collect();
-            all_tags.sort();
-            all_tags.dedup();
-
-            ui.label(RichText::new("1. Select Ad Tags (empty = all enabled ads):").strong());
-            ui.horizontal_wrapped(|ui| {
-                for t in &all_tags {
-                    let mut sel = modals.launcher_tags.contains(t);
-                    if ui.checkbox(&mut sel, t).changed() {
-                        if sel {
-                            modals.launcher_tags.insert(t.clone());
-                        } else {
-                            modals.launcher_tags.remove(t);
-                        }
-                    }
-                }
-            });
-            ui.add_space(6.0);
-
-            ui.label(RichText::new("2. Select Target Channels:").strong());
-            ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                for conv in &sess.channel_convs {
-                    if let Some(cid) = &conv.channel_id {
-                        let mut sel = modals.launcher_channels.contains(cid);
-                        if ui.checkbox(&mut sel, &conv.name).changed() {
-                            if sel {
-                                modals.launcher_channels.insert(cid.clone());
-                            } else {
-                                modals.launcher_channels.remove(cid);
-                            }
-                        }
-                    }
-                }
-            });
-
-            ui.separator();
-            ui.checkbox(&mut modals.launcher_random, "Randomize ad rotation order");
-            if modals.launcher_timeout_mins == 0 {
-                modals.launcher_timeout_mins = 180;
-            }
-            if modals.launcher_interval_mins == 0 {
-                modals.launcher_interval_mins = 10;
-            }
-            ui.horizontal(|ui| {
-                ui.label("Campaign duration (mins):");
-                ui.add(egui::Slider::new(&mut modals.launcher_timeout_mins, 30..=180));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Min post interval (mins):");
-                ui.add(egui::Slider::new(&mut modals.launcher_interval_mins, 10..=60));
-            });
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("▶ Start Ad Campaign").clicked() {
-                    let tags: Vec<String> = modals.launcher_tags.iter().cloned().collect();
-                    let chans: Vec<String> = modals.launcher_channels.iter().cloned().collect();
-                    sess.launch_ad_campaign(
-                        &tags,
-                        &chans,
-                        modals.launcher_random,
-                        modals.launcher_timeout_mins,
-                        modals.launcher_interval_mins,
-                    );
-                    modals.active = ActiveModal::None;
-                }
-                if sess.has_active_ads() && ui.button(RichText::new("⏹ Stop All Ads").color(palette.danger)).clicked() {
-                    sess.stop_all_ads();
-                }
-                if ui.button("Edit Ads (Ad Center)").clicked() {
-                    modals.active = ActiveModal::AdCenter;
-                }
-            });
-        });
-
-    if !open {
-        modals.active = ActiveModal::None;
-    }
 }
 
 fn show_quick_jump(
