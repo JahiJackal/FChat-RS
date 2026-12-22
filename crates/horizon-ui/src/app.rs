@@ -213,7 +213,7 @@ pub struct HorizonApp {
     color_picker_buffer: String,
     show_find_bar: bool,
     find_query: String,
-    right_tab: usize, // 0=Friends, 1=Members/Profile/AllFriends
+    right_tab: usize, // 0=Friends, 1=Members/AllFriends
     member_filter: String,
     member_sort: MemberSortMode,
     member_filter_statuses: HashSet<Status>,
@@ -2417,7 +2417,6 @@ impl eframe::App for HorizonApp {
                     &mut self.uploader,
                     self.rt.handle(),
                     &mut self.modals,
-                    &self.profiles,
                     &self.memos,
                     &mut self.show_bbcode_toolbar,
                     &mut self.show_bbcode_preview,
@@ -2689,7 +2688,6 @@ fn render_chat_view(
     uploader: &mut ImageUploadManager,
     rt_handle: &tokio::runtime::Handle,
     modals: &mut ModalStates,
-    profiles: &HashMap<String, CharacterProfile>,
     memos: &HashMap<String, (u64, String)>,
     show_bbcode_toolbar: &mut bool,
     show_bbcode_preview: &mut bool,
@@ -3399,7 +3397,6 @@ fn render_chat_view(
     // ─── RIGHT SIDEBAR (Friends / Members / Inline Profile) ─────────
     let active_kind = sess.active_conversation().kind;
     let active_chan_id = sess.active_conversation().channel_id.clone();
-    let active_partner = sess.active_conversation().partner.clone();
 
     egui::SidePanel::right("horizon_right_sidebar")
         .resizable(true)
@@ -3421,8 +3418,7 @@ fn render_chat_view(
                         .unwrap_or(0);
                     format!("Members ({total})")
                 }
-                ConversationKind::Private => "Profile".into(),
-                ConversationKind::Console => "All Friends".into(),
+                ConversationKind::Private | ConversationKind::Console => "All Friends".into(),
             };
 
             // Sleek full-width 2-segment tab bar matching the left sidebar's modern style
@@ -3699,45 +3695,7 @@ fn render_chat_view(
                             });
                         }
                     }
-                    ConversationKind::Private => {
-                        if let Some(partner) = active_partner.as_deref() {
-                            if ui.button("📄 Open Full Profile Modal").clicked() {
-                                actions.push(ModalAction::OpenProfile(partner.to_string()));
-                            }
-                            ui.separator();
-                            if let Some(prof) = profiles.get(&partner.to_lowercase()) {
-                                ScrollArea::vertical()
-                                    .drag_to_scroll(false)
-                                    .show(ui, |ui| {
-                                    let parser = BBCodeParser::standard();
-                                    let nodes = parser.parse(&prof.description);
-                                    let chars = sess.characters_read();
-                                    let mut rctx = BBCodeRenderCtx {
-                                        palette,
-                                        colorblind: general.colorblind_mode,
-                                        show_gender_markers: general.show_gender_markers,
-                                        animated_eicons: general.animated_eicons,
-                                        base_font_size: general.font_size * 0.9,
-                                        characters: &chars,
-                                        images,
-                                        revealed_spoilers,
-                                        scope_id: &format!("sideprof:{partner}"),
-                                        hover_preview_links: true,
-                                        inlines: Some(&prof.inlines),
-                                        underline_users: true,
-                                        pinned_eicons: &general.pinned_eicons,
-                                        char_pinned_eicons: &sess.char_settings.favorite_eicons,
-                                    };
-                                    if let Some(act) = render_bbcode(ui, &nodes, &mut rctx) {
-                                        push_bbcode_action(act, &mut actions);
-                                    }
-                                });
-                            } else if ui.button("Load Inline Profile").clicked() {
-                                actions.push(ModalAction::FetchProfile(partner.to_string()));
-                            }
-                        }
-                    }
-                    ConversationKind::Console => {
+                    ConversationKind::Private | ConversationKind::Console => {
                         render_all_friends_tab(ui, sess, general, palette, images, &mut actions);
                     }
                 }
