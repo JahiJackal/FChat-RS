@@ -10,7 +10,7 @@ use fchat_core::ChatSession;
 use fchat_protocol::Gender;
 use fchat_storage::{sanitize_character_prefix, GeneralSettings};
 
-const QUICK_EMOJIS: &[&str] = &["★", "♥", "👑", "🔥", "✨", "💎", "🌙", "⚡", "🎀", "🐾"];
+const QUICK_EMOJIS: &[&str] = &["⭐", "❤️", "👑", "🔥", "✨", "💎", "🌙", "⚡", "🎀", "🐾"];
 
 pub fn show_character_prefix_modal(
     ctx: &egui::Context,
@@ -102,7 +102,27 @@ pub fn show_character_prefix_modal(
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.label(RichText::new("Quick emoji:").small().color(palette.text_muted));
                         for &em in QUICK_EMOJIS {
-                            if ui.small_button(em).clicked() {
+                            let clicked = if let Some((tex, tint_mono)) =
+                                crate::emoji::cache::lookup_emoji_texture(ui.ctx(), em)
+                            {
+                                let tint = if tint_mono {
+                                    palette.text_primary
+                                } else {
+                                    Color32::WHITE
+                                };
+                                ui.add(
+                                    egui::Button::image(
+                                        egui::Image::new((tex.id(), egui::Vec2::splat(16.0)))
+                                            .tint(tint),
+                                    )
+                                    .min_size(egui::Vec2::new(26.0, 24.0))
+                                    .corner_radius(CornerRadius::same(5)),
+                                )
+                                .clicked()
+                            } else {
+                                ui.small_button(em).clicked()
+                            };
+                            if clicked {
                                 modals.prefix_input.push_str(em);
                             }
                         }
