@@ -4,6 +4,32 @@ All notable changes to **Feather** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.2] - 2026-12-22
+
+### Added
+- **In-App Self-Updater (`updater/install.rs`, `updater/mod.rs`, `.github/workflows/release.yml`)**:
+  - One-click **⬇ Download & Install** inside the Update Available modal for Linux AppImage and Windows `.zip` builds, with a live download progress bar, automatic pre-update settings backup, SHA-256 verification against `SHA256SUMS.txt`, atomic binary swap, and **↻ Restart Feather Now** (with a connected-character warning).
+  - Periodic background update checks every 4 hours while Feather stays open.
+- **Selectable Emoji Styles (`emoji/`, `settings_modal.rs`)**:
+  - Added **Settings → Appearance → Emoji Style** with **Microsoft Fluent (Flat)** as the default, plus **Microsoft Fluent (3D)**, **Twemoji**, **Google Noto Color**, **OpenMoji Color**, **OpenMoji Black (Tinted)**, and **Noto Emoji (Monochrome)**, with on-demand disk caching and a live 12-emoji preview strip.
+  - Inline color emojis render across chat, ads, profiles, statuses, guestbooks, logs, Mark prefixes, and Mark quick-emoji buttons while preserving exact Unicode copy/selection.
+- **Per-Conversation Media Embed Toggle (`ConversationSettings`, `modals.rs`)**:
+  - Added **Inline media embeds** (`Default` / `Enable` / `Disable`) in Conversation Settings for both DMs and channels.
+- **Darkened Connection & Reconnect Overlay (`chat/connecting_overlay.rs`)**:
+  - Darkens the chat workspace (keeping the top tab bar interactive) with a smooth rotating arc spinner while connecting, and shows a **⚠ Connection Failed** warning with error details, a live second-by-second retry countdown, progress bar, and **↻ Retry Now** / **Characters** buttons when reconnecting or disconnected.
+
+### Changed
+- **Redesigned Edge-to-Edge Chat Embeds (`media_ui.rs`)**:
+  - Enlarged inline media embeds to up to `560×460` with zero inner padding so media fills the rounded card edge-to-edge, with smooth hover-only floating icon buttons (`↗` Open in browser, `✕` Hide embed) and a subtle resolution/video badge.
+- **Cleaner Left Sidebar Header Layout (`app.rs`)**:
+  - Moved global sidebar actions (**Quick Jump**, **Recent Conversations**, **Mark All Read**) into a centered, evenly spaced row below **Console**, and fixed single-row header layouts for **Private Messages** and **Channels** so titles never clip into action buttons at any sidebar width.
+
+### Fixed
+- **Full-Resolution Chat Media Embeds (`media.rs`)**:
+  - Raised `MAX_EMBED_DIM` from `720px` to `2048px` with `Lanczos3` scaling for static images (keeping multi-frame animated GIFs at `720px`), eliminating blurry downscaled embeds and lightboxes.
+
+---
+
 ## [0.9.1] - 2026-12-22
 
 ### Added
