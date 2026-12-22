@@ -10,17 +10,25 @@ pub enum ThemeKind {
     #[default]
     DefaultNavy,
     Dark,
+    TruePureDark,
     Light,
     Dracula,
+    Latte,
+    Frappe,
+    Macchiato,
     Mocha,
 }
 
 impl ThemeKind {
-    pub const ALL: [ThemeKind; 5] = [
+    pub const ALL: [ThemeKind; 9] = [
         ThemeKind::DefaultNavy,
         ThemeKind::Dark,
+        ThemeKind::TruePureDark,
         ThemeKind::Light,
         ThemeKind::Dracula,
+        ThemeKind::Latte,
+        ThemeKind::Frappe,
+        ThemeKind::Macchiato,
         ThemeKind::Mocha,
     ];
 
@@ -28,8 +36,12 @@ impl ThemeKind {
         match self {
             ThemeKind::DefaultNavy => "Horizon Default (Navy)",
             ThemeKind::Dark => "Pure Dark",
+            ThemeKind::TruePureDark => "True Pure Dark",
             ThemeKind::Light => "Light",
             ThemeKind::Dracula => "Dracula",
+            ThemeKind::Latte => "Catppuccin Latte",
+            ThemeKind::Frappe => "Catppuccin Frappé",
+            ThemeKind::Macchiato => "Catppuccin Macchiato",
             ThemeKind::Mocha => "Catppuccin Mocha",
         }
     }
