@@ -57,92 +57,101 @@ pub fn show_character_prefix_modal(
         ctx,
         "edit_character_prefix",
         format!("Name Prefix for {target}"),
-        [440.0, 290.0],
+        [480.0, 340.0],
         palette,
         &mut open,
         |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "Add a custom bold prefix to \"{target}\"'s name everywhere across all of your characters."
-                ))
-                .color(palette.text_primary),
-            );
-            ui.label(
-                RichText::new("Unicode text and emojis are supported. Eicons ([eicon]…[/eicon]) are not allowed.")
-                    .small()
-                    .color(palette.text_muted),
-            );
-            ui.add_space(8.0);
+            let footer_h = 38.0;
+            let body_h = (ui.available_height() - footer_h).max(120.0);
 
-            let input_id = ui.make_persistent_id("char_prefix_input");
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut modals.prefix_input)
-                    .id(input_id)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("e.g. ★, 👑, [VIP], RP..."),
-            );
-            if modals.prefix_focus_requested {
-                resp.request_focus();
-                modals.prefix_focus_requested = false;
-            }
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                save_now = true;
-            }
-
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new("Quick emoji:").small().color(palette.text_muted));
-                for &em in QUICK_EMOJIS {
-                    if ui.small_button(em).clicked() {
-                        modals.prefix_input.push_str(em);
-                    }
-                }
-            });
-
-            let has_eicon_syntax = modals.prefix_input.to_ascii_lowercase().contains("[eicon]")
-                || modals.prefix_input.to_ascii_lowercase().contains("[icon]");
-            if has_eicon_syntax {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Note: [eicon] / [icon] tags will be stripped automatically.")
-                        .small()
-                        .color(palette.warning),
-                );
-            }
-
-            ui.add_space(8.0);
-            let sanitized = sanitize_character_prefix(&modals.prefix_input);
-            let preview_opt = (!sanitized.is_empty()).then_some(sanitized.as_str());
-
-            egui::Frame::new()
-                .fill(palette.sidebar_bg)
-                .stroke(Stroke::new(1.0_f32, palette.border))
-                .corner_radius(CornerRadius::same(7))
-                .inner_margin(egui::Margin::symmetric(10, 8))
+            egui::ScrollArea::vertical()
+                .id_salt("edit_prefix_scroll")
+                .max_height(body_h)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(format!(
+                            "Add a custom bold prefix to \"{target}\"'s name everywhere across all of your characters."
+                        ))
+                        .color(palette.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("Unicode text and emojis are supported. Eicons ([eicon]…[/eicon]) are not allowed.")
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                    ui.add_space(8.0);
+
+                    let input_id = ui.make_persistent_id("char_prefix_input");
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut modals.prefix_input)
+                            .id(input_id)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("e.g. ★, 👑, [VIP], RP..."),
+                    );
+                    if modals.prefix_focus_requested {
+                        resp.request_focus();
+                        modals.prefix_focus_requested = false;
+                    }
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        save_now = true;
+                    }
+
+                    ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new("Preview:")
-                                .small()
-                                .color(palette.text_muted),
-                        );
-                        ui.label(character_name_layout_job(
-                            "",
-                            &target,
-                            "",
-                            is_vanished,
-                            preview_opt,
-                            preview_color,
-                            general.font_size,
-                            false,
-                            false,
-                        ));
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("Quick emoji:").small().color(palette.text_muted));
+                        for &em in QUICK_EMOJIS {
+                            if ui.small_button(em).clicked() {
+                                modals.prefix_input.push_str(em);
+                            }
+                        }
                     });
+
+                    let has_eicon_syntax = modals.prefix_input.to_ascii_lowercase().contains("[eicon]")
+                        || modals.prefix_input.to_ascii_lowercase().contains("[icon]");
+                    if has_eicon_syntax {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Note: [eicon] / [icon] tags will be stripped automatically.")
+                                .small()
+                                .color(palette.warning),
+                        );
+                    }
+
+                    ui.add_space(8.0);
+                    let sanitized = sanitize_character_prefix(&modals.prefix_input);
+                    let preview_opt = (!sanitized.is_empty()).then_some(sanitized.as_str());
+
+                    egui::Frame::new()
+                        .fill(palette.sidebar_bg)
+                        .stroke(Stroke::new(1.0_f32, palette.border))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("Preview:")
+                                        .small()
+                                        .color(palette.text_muted),
+                                );
+                                ui.label(character_name_layout_job(
+                                    "",
+                                    &target,
+                                    "",
+                                    is_vanished,
+                                    preview_opt,
+                                    preview_color,
+                                    general.font_size,
+                                    false,
+                                    false,
+                                ));
+                            });
+                        });
                 });
 
-            ui.add_space(12.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui
                     .add(
