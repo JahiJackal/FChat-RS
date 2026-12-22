@@ -973,14 +973,25 @@ fn render_widget_node(
                         None => rctx.palette.text_primary,
                     }
                 };
+                let custom_prefix: Option<String> = ui.ctx().data(|d| {
+                    d.get_temp::<std::sync::Arc<std::collections::BTreeMap<String, String>>>(
+                        egui::Id::new("global_char_prefixes"),
+                    )
+                    .and_then(|map| map.get(&name.to_lowercase()).cloned())
+                });
+                let base_name = crate::theme::format_character_display_name_with_prefix(
+                    name,
+                    false,
+                    custom_prefix.as_deref(),
+                );
                 let display = if rctx.show_gender_markers {
                     if let Some(c) = ch {
-                        format!("{} {}", gender_marker(c.effective_gender()), name)
+                        format!("{} {}", gender_marker(c.effective_gender()), base_name)
                     } else {
-                        name.clone()
+                        base_name
                     }
                 } else {
-                    name.clone()
+                    base_name
                 };
                 if !interactive {
                     ui.add(

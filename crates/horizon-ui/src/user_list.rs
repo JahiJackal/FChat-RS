@@ -304,13 +304,19 @@ pub fn render_featured_friend_card(
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    let leading = format!("{rank_icon}{g_mark}");
                     ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{rank_icon}{g_mark}{}", ch.name))
-                                .strong()
-                                .color(name_color)
-                                .size((general.font_size * 0.96).max(12.0)),
-                        )
+                        egui::Label::new(crate::theme::character_name_layout_job(
+                            &leading,
+                            &ch.name,
+                            "",
+                            false,
+                            general.character_prefix(&ch.name),
+                            name_color,
+                            (general.font_size * 0.96).max(12.0),
+                            false,
+                            false,
+                        ))
                         .truncate()
                         .selectable(false),
                     );
@@ -419,12 +425,19 @@ pub fn render_user_list_row(
                     Vec2::new(name_max_w, 18.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
+                        let leading = format!("{rank_icon}{g_mark}");
                         ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("{rank_icon}{g_mark}{}", ch.name))
-                                    .color(name_color)
-                                    .size((general.font_size * 0.94).max(11.5)),
-                            )
+                            egui::Label::new(crate::theme::character_name_layout_job(
+                                &leading,
+                                &ch.name,
+                                "",
+                                false,
+                                general.character_prefix(&ch.name),
+                                name_color,
+                                (general.font_size * 0.94).max(11.5),
+                                false,
+                                false,
+                            ))
                             .truncate()
                             .selectable(false),
                         );

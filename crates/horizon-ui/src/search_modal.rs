@@ -624,10 +624,17 @@ fn render_search_results_view(
                                         };
                                         let nr = ui.add(
                                             egui::Label::new(
-                                                RichText::new(format!("{g_mark}{name}"))
-                                                    .family(bold_font_family())
-                                                    .size((general.font_size + 1.0).max(14.0))
-                                                    .color(name_col),
+                                                crate::theme::character_name_layout_job(
+                                                    &g_mark,
+                                                    name,
+                                                    "",
+                                                    false,
+                                                    general.character_prefix(name),
+                                                    name_col,
+                                                    (general.font_size + 1.0).max(14.0),
+                                                    true,
+                                                    false,
+                                                ),
                                             )
                                             .sense(egui::Sense::click()),
                                         );
@@ -849,9 +856,17 @@ fn render_search_results_view(
                                 };
                                 let nr = ui.add(
                                     egui::Label::new(
-                                        RichText::new(format!("{g_mark}{name}"))
-                                            .family(bold_font_family())
-                                            .color(name_col),
+                                        crate::theme::character_name_layout_job(
+                                            &g_mark,
+                                            name,
+                                            "",
+                                            false,
+                                            general.character_prefix(name),
+                                            name_col,
+                                            general.font_size,
+                                            true,
+                                            false,
+                                        ),
                                     )
                                     .sense(egui::Sense::click()),
                                 );

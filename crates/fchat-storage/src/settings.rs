@@ -397,6 +397,9 @@ pub struct GeneralSettings {
     /// Globally "vanished" users (soft-ignored across all characters: ads, online lists, and
     /// search results hidden, while PMs and public channel chat remain visible with distinct styling).
     pub vanished_users: Vec<String>,
+    /// Custom global per-character name prefixes (lowercased character name -> sanitized prefix text).
+    /// Rendered in bold before the character's name everywhere across all characters.
+    pub character_prefixes: BTreeMap<String, String>,
     pub spellcheck_enabled: bool,
     pub spellcheck_en_us_enabled: bool,
     pub spellcheck_languages: Vec<SpellcheckLanguage>,
@@ -452,6 +455,7 @@ impl Default for GeneralSettings {
             search_history: Vec::new(),
             pinned_eicons: Vec::new(),
             vanished_users: Vec::new(),
+            character_prefixes: BTreeMap::new(),
             spellcheck_enabled: true,
             spellcheck_en_us_enabled: true,
             spellcheck_languages: Vec::new(),
@@ -511,6 +515,90 @@ impl GeneralSettings {
             .retain(|u| !u.eq_ignore_ascii_case(name));
         self.vanished_users.len() != before
     }
+
+    pub fn character_prefix(&self, name: &str) -> Option<&str> {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return None;
+        }
+        self.character_prefixes
+            .get(&key)
+            .map(String::as_str)
+            .filter(|p| !p.is_empty())
+    }
+
+    pub fn set_character_prefix(&mut self, name: &str, raw_prefix: &str) -> bool {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return false;
+        }
+        let cleaned = sanitize_character_prefix(raw_prefix);
+        if cleaned.is_empty() {
+            return self.character_prefixes.remove(&key).is_some();
+        }
+        if self.character_prefixes.get(&key).map(String::as_str) == Some(cleaned.as_str()) {
+            return false;
+        }
+        self.character_prefixes.insert(key, cleaned);
+        true
+    }
+
+    pub fn remove_character_prefix(&mut self, name: &str) -> bool {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return false;
+        }
+        self.character_prefixes.remove(&key).is_some()
+    }
+}
+
+/// Sanitize a user-entered character name prefix:
+/// - Strips `[eicon]...[/eicon]` and `[icon]...[/icon]` blocks (case-insensitive) so eicons are disallowed.
+/// - Strips control characters/newlines and collapses repeated whitespace.
+/// - Preserves Unicode symbols and emojis, capped to 24 Unicode scalar values.
+pub fn sanitize_character_prefix(raw: &str) -> String {
+    let stripped = strip_bbcode_block_ci(raw, "eicon");
+    let stripped = strip_bbcode_block_ci(&stripped, "icon");
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in stripped.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() && !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    let trimmed = out.trim();
+    trimmed.chars().take(24).collect::<String>().trim_end().to_string()
+}
+
+fn strip_bbcode_block_ci(input: &str, tag: &str) -> String {
+    let open = format!("[{tag}]");
+    let close = format!("[/{tag}]");
+    let mut cur = input.to_string();
+    loop {
+        let lower = cur.to_ascii_lowercase();
+        if let Some(start) = lower.find(&open) {
+            if let Some(end_rel) = lower[start + open.len()..].find(&close) {
+                let end = start + open.len() + end_rel + close.len();
+                cur.replace_range(start..end, "");
+            } else {
+                cur.replace_range(start..start + open.len(), "");
+            }
+        } else if let Some(start) = lower.find(&close) {
+            cur.replace_range(start..start + close.len(), "");
+        } else {
+            break;
+        }
+    }
+    cur
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -742,5 +830,45 @@ impl SettingsStore {
         if fs::write(&tmp_path, buf).is_ok() {
             let _ = fs::rename(&tmp_path, &path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_character_prefix_allows_emoji_and_strips_eicons() {
+        assert_eq!(sanitize_character_prefix("  👑 VIP  "), "👑 VIP");
+        assert_eq!(
+            sanitize_character_prefix("★ [eicon]cool_icon[/eicon] [EICON]x[/EICON] Friend"),
+            "★ Friend"
+        );
+        assert_eq!(
+            sanitize_character_prefix("[icon]Someone[/icon]🔥\n\tRP"),
+            "🔥RP"
+        );
+        assert_eq!(sanitize_character_prefix("[eicon]only_eicon[/eicon]"), "");
+    }
+
+    #[test]
+    fn test_general_settings_character_prefix_crud() {
+        let mut general = GeneralSettings::default();
+        assert_eq!(general.character_prefix("Alice"), None);
+
+        assert!(general.set_character_prefix("Alice", "👑 Bestie"));
+        assert_eq!(general.character_prefix("alice"), Some("👑 Bestie"));
+        assert_eq!(general.character_prefix("ALICE"), Some("👑 Bestie"));
+
+        // Setting the same value is a no-op
+        assert!(!general.set_character_prefix("Alice", "  👑 Bestie "));
+
+        // Setting only an eicon clears the prefix
+        assert!(general.set_character_prefix("Alice", "[eicon]heart[/eicon]"));
+        assert_eq!(general.character_prefix("Alice"), None);
+
+        assert!(general.set_character_prefix("Bob", "★"));
+        assert!(general.remove_character_prefix("bob"));
+        assert_eq!(general.character_prefix("Bob"), None);
     }
 }

@@ -616,7 +616,12 @@ pub fn render_pm_card(
     } else {
         String::new()
     };
-    let name_str = format!("{pin_mark}{display_name}{unread_suffix}");
+    let partner_vanished = general.is_vanished(partner);
+    let effective_name_color = if !selected && unread != UnreadState::Mention && partner_vanished {
+        palette.vanished_name_color()
+    } else {
+        name_color
+    };
     let sub_str = match typing_status {
         TypingStatus::Typing => "✎ Typing...",
         TypingStatus::Paused => "… Entered text",
@@ -631,12 +636,17 @@ pub fn render_pm_card(
     text_ui.set_clip_rect(ui.clip_rect().intersect(text_rect));
     text_ui.spacing_mut().item_spacing.y = 2.0;
     text_ui.add(
-        egui::Label::new(
-            RichText::new(name_str)
-                .strong()
-                .size(name_font_sz)
-                .color(name_color),
-        )
+        egui::Label::new(crate::theme::character_name_layout_job(
+            pin_mark,
+            display_name,
+            &unread_suffix,
+            partner_vanished,
+            general.character_prefix(partner),
+            effective_name_color,
+            name_font_sz,
+            false,
+            false,
+        ))
         .truncate()
         .selectable(false),
     );

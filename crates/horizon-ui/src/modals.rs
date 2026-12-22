@@ -49,6 +49,7 @@ pub enum ActiveModal {
     RecentConversations,
     VisualizeMeasurement,
     ConfirmVanish,
+    EditCharacterPrefix,
 }
 
 #[derive(Default)]
@@ -209,6 +210,11 @@ pub struct ModalStates {
 
     // Vanish user confirmation modal
     pub vanish_target: String,
+
+    // Character name prefix modal
+    pub prefix_target: String,
+    pub prefix_input: String,
+    pub prefix_focus_requested: bool,
 }
 
 impl Default for ActiveModal {
@@ -562,6 +568,17 @@ pub fn render_modals(
                 &mut actions,
             );
         }
+        ActiveModal::EditCharacterPrefix => {
+            crate::chat::prefix_modal::show_character_prefix_modal(
+                ctx,
+                modals,
+                session.as_deref(),
+                general,
+                images,
+                palette,
+                &mut actions,
+            );
+        }
     }
 
     // Keep Visualiser preset textures unloaded whenever neither the Visualiser nor
@@ -898,9 +915,10 @@ fn show_profile_viewer(
                             .as_deref()
                             .and_then(|s| s.with_character(&target, |c| c.effective_gender()))
                             .unwrap_or(Gender::None);
-                        let header_name_col = if let Some(cc) =
-                            images.effective_name_color_override(&target)
-                        {
+                        let header_vanished = general.is_vanished(&target);
+                        let header_name_col = if header_vanished {
+                            palette.vanished_name_color()
+                        } else if let Some(cc) = images.effective_name_color_override(&target) {
                             palette.character_name_color(
                                 header_gender,
                                 Some(cc),
@@ -912,13 +930,17 @@ fn show_profile_viewer(
                         } else {
                             palette.text_primary
                         };
-                        ui.label(
-                            RichText::new(&target)
-                                .family(bold_font_family())
-                                .strong()
-                                .size(general.font_size + 4.0)
-                                .color(header_name_col),
-                        );
+                        ui.label(crate::theme::character_name_layout_job(
+                            "",
+                            &target,
+                            "",
+                            header_vanished,
+                            general.character_prefix(&target),
+                            header_name_col,
+                            general.font_size + 4.0,
+                            true,
+                            false,
+                        ));
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -1259,9 +1281,17 @@ fn show_profile_viewer(
                                                         }
                                                         ui.add(
                                                             egui::Label::new(
-                                                                RichText::new(alt)
-                                                                    .small()
-                                                                    .color(alt_col),
+                                                                crate::theme::character_name_layout_job(
+                                                                    "",
+                                                                    alt,
+                                                                    "",
+                                                                    general.is_vanished(alt),
+                                                                    general.character_prefix(alt),
+                                                                    alt_col,
+                                                                    (general.font_size * 0.85).max(11.0),
+                                                                    false,
+                                                                    false,
+                                                                ),
                                                             )
                                                             .truncate()
                                                             .sense(egui::Sense::click()),
@@ -2356,6 +2386,25 @@ fn show_user_menu(
                             }
                             modals.active = ActiveModal::None;
                         }
+                        {
+                            let cur_prefix = general.character_prefix(&target);
+                            let prefix_btn_lbl = match cur_prefix {
+                                Some(p) => format!("🏷 Edit Prefix ({p})"),
+                                None => "🏷 Set Name Prefix...".to_string(),
+                            };
+                            if ui
+                                .add(egui::Button::new(prefix_btn_lbl).min_size(btn_size))
+                                .on_hover_text(
+                                    "Add or edit a bold prefix shown on this character's name everywhere across all your characters",
+                                )
+                                .clicked()
+                            {
+                                modals.prefix_target = target.clone();
+                                modals.prefix_input = cur_prefix.unwrap_or("").to_string();
+                                modals.prefix_focus_requested = true;
+                                modals.active = ActiveModal::EditCharacterPrefix;
+                            }
+                        }
                         if !target.eq_ignore_ascii_case(&sess.own_character) {
                             let is_vanished = general.is_vanished(&target);
                             let vanish_lbl = if is_vanished {
@@ -3261,11 +3310,21 @@ fn show_recent_conversations(
                                             }
                                             ui.vertical(|ui| {
                                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                                ui.label(
-                                                    RichText::new(name)
-                                                        .strong()
-                                                        .color(name_col),
-                                                );
+                                                ui.label(crate::theme::character_name_layout_job(
+                                                    "",
+                                                    name,
+                                                    "",
+                                                    general.is_vanished(name),
+                                                    general.character_prefix(name),
+                                                    if general.is_vanished(name) {
+                                                        palette.vanished_name_color()
+                                                    } else {
+                                                        name_col
+                                                    },
+                                                    general.font_size,
+                                                    true,
+                                                    false,
+                                                ));
                                                 ui.label(
                                                     RichText::new(format!(
                                                         "{} {}",

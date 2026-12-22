@@ -316,7 +316,11 @@ pub fn render_character_hover_card(
     let text_w = (content_w - av_sz - 12.0).max(120.0);
     let mut col_y = top_y;
 
-    let formatted_name = crate::theme::format_character_display_name(display_name, is_vanished);
+    let formatted_name = crate::theme::format_character_display_name_with_prefix(
+        display_name,
+        is_vanished,
+        general.character_prefix(display_name),
+    );
     let name_g = layout_wrapped_line(
         ctx,
         &formatted_name,

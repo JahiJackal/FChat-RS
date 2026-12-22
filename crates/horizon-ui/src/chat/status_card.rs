@@ -162,7 +162,11 @@ pub fn render_status_event_card(
                     .map(|c| c.effective_gender())
                     .unwrap_or(Gender::None);
                 let is_vanished = general.is_vanished(char_name);
-                let display_char = crate::theme::format_character_display_name(char_name, is_vanished);
+                let display_char = crate::theme::format_character_display_name_with_prefix(
+                    char_name,
+                    is_vanished,
+                    general.character_prefix(char_name),
+                );
                 let name_col = if is_vanished {
                     palette.vanished_name_color()
                 } else {

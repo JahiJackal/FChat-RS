@@ -7,11 +7,75 @@ pub const VANISHED_SYMBOL: &str = "◌ ";
 
 /// Format a character's display name, prepending `VANISHED_SYMBOL` when vanished.
 pub fn format_character_display_name(name: &str, is_vanished: bool) -> String {
-    if is_vanished {
-        format!("{VANISHED_SYMBOL}{name}")
-    } else {
-        name.to_string()
+    format_character_display_name_with_prefix(name, is_vanished, None)
+}
+
+/// Format a character's plain-text display name with optional vanished symbol and custom prefix.
+pub fn format_character_display_name_with_prefix(
+    name: &str,
+    is_vanished: bool,
+    custom_prefix: Option<&str>,
+) -> String {
+    let prefix = custom_prefix.map(str::trim).filter(|p| !p.is_empty());
+    match (is_vanished, prefix) {
+        (true, Some(p)) => format!("{VANISHED_SYMBOL}{p} {name}"),
+        (true, None) => format!("{VANISHED_SYMBOL}{name}"),
+        (false, Some(p)) => format!("{p} {name}"),
+        (false, None) => name.to_string(),
     }
+}
+
+/// Build an `egui::text::LayoutJob` for a character's display name where any custom prefix
+/// is always rendered in `bold_font_family()` (with full emoji/symbol fallback), while the
+/// character name itself uses `bold_font_family()` when `name_bold` is true or proportional
+/// font otherwise.
+#[allow(clippy::too_many_arguments)]
+pub fn character_name_layout_job(
+    leading: &str,
+    name: &str,
+    trailing: &str,
+    is_vanished: bool,
+    custom_prefix: Option<&str>,
+    color: Color32,
+    font_size: f32,
+    name_bold: bool,
+    italics: bool,
+) -> egui::text::LayoutJob {
+    let bold_family = crate::fonts::bold_font_family();
+    let name_family = if name_bold {
+        bold_family.clone()
+    } else {
+        egui::FontFamily::Proportional
+    };
+    let name_fmt = egui::text::TextFormat {
+        font_id: egui::FontId::new(font_size, name_family),
+        color,
+        italics,
+        ..Default::default()
+    };
+    let bold_fmt = egui::text::TextFormat {
+        font_id: egui::FontId::new(font_size, bold_family),
+        color,
+        italics,
+        ..Default::default()
+    };
+
+    let mut job = egui::text::LayoutJob::default();
+    if !leading.is_empty() {
+        job.append(leading, 0.0, name_fmt.clone());
+    }
+    if is_vanished {
+        job.append(VANISHED_SYMBOL, 0.0, bold_fmt.clone());
+    }
+    if let Some(prefix) = custom_prefix.map(str::trim).filter(|p| !p.is_empty()) {
+        job.append(prefix, 0.0, bold_fmt);
+        job.append(" ", 0.0, name_fmt.clone());
+    }
+    job.append(name, 0.0, name_fmt.clone());
+    if !trailing.is_empty() {
+        job.append(trailing, 0.0, name_fmt);
+    }
+    job
 }
 
 #[derive(Debug, Clone, Copy)]

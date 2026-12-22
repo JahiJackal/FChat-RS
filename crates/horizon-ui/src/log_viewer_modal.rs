@@ -350,11 +350,26 @@ pub fn show_log_viewer_modal(
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
                                                 if !rec.sender.is_empty() {
+                                                    let sender_vanished =
+                                                        general.is_vanished(&rec.sender);
+                                                    let display_col = if sender_vanished {
+                                                        palette.vanished_name_color()
+                                                    } else {
+                                                        sender_color
+                                                    };
                                                     let resp = ui.add(
                                                         egui::Label::new(
-                                                            RichText::new(&rec.sender)
-                                                                .strong()
-                                                                .color(sender_color),
+                                                            crate::theme::character_name_layout_job(
+                                                                "",
+                                                                &rec.sender,
+                                                                "",
+                                                                sender_vanished,
+                                                                general.character_prefix(&rec.sender),
+                                                                display_col,
+                                                                general.font_size,
+                                                                false,
+                                                                false,
+                                                            ),
                                                         )
                                                         .selectable(false)
                                                         .sense(Sense::click()),

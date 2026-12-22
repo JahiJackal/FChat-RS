@@ -1,7 +1,6 @@
 //! Profile Guestbook tab (`profile_tab == 3`), modeled after Horizon's `guestbook.vue`.
 
 use crate::bbcode_render::{render_bbcode, BBCodeAction, BBCodeRenderCtx};
-use crate::fonts::bold_font_family;
 use crate::hover_card::check_character_hover;
 use crate::media::{add_avatar_image, ImageCache};
 use crate::modals::ModalAction;
@@ -266,13 +265,24 @@ pub fn render_guestbook_tab(
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
+                            let poster_vanished = general.is_vanished(&poster_name);
+                            let poster_display_col = if poster_vanished {
+                                palette.vanished_name_color()
+                            } else {
+                                poster_col
+                            };
                             let name_resp = ui.add(
-                                egui::Label::new(
-                                    RichText::new(&poster_name)
-                                        .family(bold_font_family())
-                                        .size(general.font_size + 1.0)
-                                        .color(poster_col),
-                                )
+                                egui::Label::new(crate::theme::character_name_layout_job(
+                                    "",
+                                    &poster_name,
+                                    "",
+                                    poster_vanished,
+                                    general.character_prefix(&poster_name),
+                                    poster_display_col,
+                                    general.font_size + 1.0,
+                                    true,
+                                    false,
+                                ))
                                 .selectable(false)
                                 .sense(Sense::click()),
                             );

@@ -1896,6 +1896,14 @@ impl HorizonApp {
 
 impl eframe::App for HorizonApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Expose custom global character name prefixes to BBCode [user] renderers.
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("global_char_prefixes"),
+                std::sync::Arc::new(self.general.character_prefixes.clone()),
+            );
+        });
+
         // Workaround for egui 0.31 + winit X11 dead keys (', ", ~, ^, accents):
         // X11 XIM sends `Ime::Commit` without a prior `Ime::Preedit`, which egui's TextEdit
         // silently drops whenever the cursor is not at index 0. Convert orphan commits into
@@ -3667,7 +3675,6 @@ fn render_chat_view(
                                                 .unwrap_or((Gender::None, Status::Offline));
                                             ui.colored_label(palette.status_color(st), status_glyph(st));
                                             let partner_vanished = general.is_vanished(partner);
-                                            let partner_display = crate::theme::format_character_display_name(partner, partner_vanished);
                                             let partner_col = if partner_vanished {
                                                 palette.vanished_name_color()
                                             } else {
@@ -3678,8 +3685,20 @@ fn render_chat_view(
                                                     general.show_horizon_name_colors,
                                                 )
                                             };
-                                            let name_resp = ui
-                                                .link(RichText::new(partner_display).heading().color(partner_col));
+                                            let heading_sz = (general.font_size + 4.0).max(17.0);
+                                            let name_resp = ui.link(
+                                                crate::theme::character_name_layout_job(
+                                                    "",
+                                                    partner,
+                                                    "",
+                                                    partner_vanished,
+                                                    general.character_prefix(partner),
+                                                    partner_col,
+                                                    heading_sz,
+                                                    false,
+                                                    false,
+                                                ),
+                                            );
                                             check_character_hover(ui, &name_resp, partner);
                                             if name_resp.clicked() {
                                                 actions.push(ModalAction::OpenProfile(partner.clone()));
@@ -5483,7 +5502,15 @@ fn render_chat_message_group(
     }
 
     let sender_vanished = !first.sender.is_empty() && general.is_vanished(&first.sender);
-    let sender_display = crate::theme::format_character_display_name(&first.sender, sender_vanished);
+    let sender_display = crate::theme::format_character_display_name_with_prefix(
+        &first.sender,
+        sender_vanished,
+        if first.sender.is_empty() {
+            None
+        } else {
+            general.character_prefix(&first.sender)
+        },
+    );
     let sender_color = if sender_vanished {
         palette.vanished_name_color()
     } else if let Some(cc) = images.effective_name_color_override(&first.sender) {
