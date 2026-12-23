@@ -1,7 +1,10 @@
 /target/
 AppDir/
+Feather.app/
+Feather.iconset/
 *.AppImage
 *.zip
 *.log
+.release.local.env
 .DS_Store
 Thumbs.db
