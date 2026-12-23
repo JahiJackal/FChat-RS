@@ -7,10 +7,20 @@ use egui::{Color32, Rect, Sense, Stroke, Vec2};
 use fchat_core::UnreadState;
 use fchat_storage::ChannelGroup;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+const RENAME_STATE_ID: &str = "fchat_rs_sidebar_folder_rename_state";
+
+#[derive(Debug, Clone)]
+struct FolderRenameState {
+    group_id: String,
+    draft: String,
+    just_started: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderHeaderEvent {
     None,
     ToggleCollapse,
+    Rename(String),
     Delete,
 }
 
@@ -33,6 +43,59 @@ pub fn render_sidebar_folder_header(
     drag: &mut SidebarDragTracker,
 ) -> FolderHeaderEvent {
     let mut event = FolderHeaderEvent::None;
+
+    // Inline rename mode when this folder is currently being renamed
+    let active_rename: Option<FolderRenameState> = ui
+        .ctx()
+        .data(|d| d.get_temp::<FolderRenameState>(egui::Id::new(RENAME_STATE_ID)));
+    if let Some(mut st) = active_rename {
+        if st.group_id == group_id {
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut save_clicked = false;
+            let mut cancel_clicked = false;
+            let mut lost_focus = false;
+
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let field_w = (ui.available_width() - 48.0).max(70.0);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut st.draft)
+                        .hint_text("Folder name")
+                        .desired_width(field_w),
+                );
+                if st.just_started {
+                    resp.request_focus();
+                }
+                lost_focus = resp.lost_focus();
+                if ui.small_button("✓").on_hover_text("Save name").clicked() {
+                    save_clicked = true;
+                }
+                if ui.small_button("✕").on_hover_text("Cancel").clicked() {
+                    cancel_clicked = true;
+                }
+            });
+
+            if cancel_clicked || escape {
+                ui.ctx()
+                    .data_mut(|d| d.remove::<FolderRenameState>(egui::Id::new(RENAME_STATE_ID)));
+            } else if save_clicked || enter || (!st.just_started && lost_focus) {
+                let trimmed = st.draft.trim();
+                if !trimmed.is_empty() && trimmed != name {
+                    event = FolderHeaderEvent::Rename(trimmed.to_string());
+                }
+                ui.ctx()
+                    .data_mut(|d| d.remove::<FolderRenameState>(egui::Id::new(RENAME_STATE_ID)));
+            } else {
+                st.just_started = false;
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new(RENAME_STATE_ID), st));
+            }
+            ui.add_space(2.0);
+            return event;
+        }
+    }
+
     let font_size = (ui.style().text_styles[&egui::TextStyle::Body].size * 0.88).max(11.5);
     let row_h = (font_size * 1.55 + 6.0).max(24.0).ceil();
     let total_w = ui.available_width();
@@ -194,6 +257,19 @@ pub fn render_sidebar_folder_header(
             event = FolderHeaderEvent::ToggleCollapse;
             ui.close_menu();
         }
+        if ui.button("Rename Folder").clicked() {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new(RENAME_STATE_ID),
+                    FolderRenameState {
+                        group_id: group_id.to_string(),
+                        draft: name.to_string(),
+                        just_started: true,
+                    },
+                );
+            });
+            ui.close_menu();
+        }
         if ui.button("Delete Folder").clicked() {
             event = FolderHeaderEvent::Delete;
             ui.close_menu();
@@ -229,6 +305,22 @@ pub fn reorder_groups_vec(
     let insert_idx = if insert_after { to_idx + 1 } else { to_idx };
     groups.insert(insert_idx.min(groups.len()), moved);
     true
+}
+
+/// Renames a folder in-place if found and the trimmed new name is non-empty.
+/// Returns `true` if the folder's name changed.
+pub fn rename_group_in_vec(groups: &mut [ChannelGroup], group_id: &str, new_name: &str) -> bool {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(g) = groups.iter_mut().find(|g| g.id == group_id) {
+        if g.name != trimmed {
+            g.name = trimmed.to_string();
+            return true;
+        }
+    }
+    false
 }
 
 /// Moves an item (channel ID or PM partner name) into `target_group_id`, or removes it from
@@ -295,5 +387,15 @@ mod tests {
         move_item_to_group(&mut groups, None, "ALICE");
         assert!(groups[0].channels.is_empty());
         assert!(groups[1].channels.is_empty());
+    }
+
+    #[test]
+    fn rename_group_trims_and_ignores_blank() {
+        let mut groups = vec![grp("g1")];
+        assert!(rename_group_in_vec(&mut groups, "g1", "  RP Friends  "));
+        assert_eq!(groups[0].name, "RP Friends");
+        assert!(!rename_group_in_vec(&mut groups, "g1", "   "));
+        assert!(!rename_group_in_vec(&mut groups, "g1", "RP Friends"));
+        assert!(!rename_group_in_vec(&mut groups, "missing", "Other"));
     }
 }

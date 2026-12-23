@@ -3192,6 +3192,7 @@ fn render_chat_view(
                 let mut toggle_pin_pm: Option<String> = None;
                 let mut assign_pm_group: Option<(Option<String>, String)> = None;
                 let mut toggle_pm_folder_collapse: Option<String> = None;
+                let mut rename_pm_folder: Option<(String, String)> = None;
                 let mut delete_pm_folder: Option<String> = None;
                 let mut grouped_pm_partners: HashSet<String> = HashSet::new();
                 let pm_groups_snapshot = sess.char_settings.pm_groups.clone();
@@ -3232,6 +3233,9 @@ fn render_chat_view(
                     ) {
                         crate::chat::sidebar_folders::FolderHeaderEvent::ToggleCollapse => {
                             toggle_pm_folder_collapse = Some(grp.id.clone());
+                        }
+                        crate::chat::sidebar_folders::FolderHeaderEvent::Rename(new_name) => {
+                            rename_pm_folder = Some((grp.id.clone(), new_name));
                         }
                         crate::chat::sidebar_folders::FolderHeaderEvent::Delete => {
                             delete_pm_folder = Some(grp.id.clone());
@@ -3428,6 +3432,7 @@ fn render_chat_view(
                 let mut toggle_pin_chan: Option<String> = None;
                 let mut assign_group: Option<(Option<String>, String)> = None;
                 let mut toggle_ch_folder_collapse: Option<String> = None;
+                let mut rename_ch_folder: Option<(String, String)> = None;
                 let mut delete_ch_folder: Option<String> = None;
                 let mut grouped_ids: HashSet<String> = HashSet::new();
                 let groups_snapshot = sess.char_settings.channel_groups.clone();
@@ -3467,6 +3472,9 @@ fn render_chat_view(
                     ) {
                         crate::chat::sidebar_folders::FolderHeaderEvent::ToggleCollapse => {
                             toggle_ch_folder_collapse = Some(grp.id.clone());
+                        }
+                        crate::chat::sidebar_folders::FolderHeaderEvent::Rename(new_name) => {
+                            rename_ch_folder = Some((grp.id.clone(), new_name));
                         }
                         crate::chat::sidebar_folders::FolderHeaderEvent::Delete => {
                             delete_ch_folder = Some(grp.id.clone());
@@ -3610,6 +3618,15 @@ fn render_chat_view(
                         sess.save_char_settings();
                     }
                 }
+                if let Some((gid, new_name)) = rename_pm_folder {
+                    if crate::chat::sidebar_folders::rename_group_in_vec(
+                        &mut sess.char_settings.pm_groups,
+                        &gid,
+                        &new_name,
+                    ) {
+                        sess.save_char_settings();
+                    }
+                }
                 if let Some(gid) = delete_pm_folder {
                     sess.char_settings.pm_groups.retain(|g| g.id != gid);
                     sess.save_char_settings();
@@ -3633,6 +3650,15 @@ fn render_chat_view(
                 if let Some(gid) = toggle_ch_folder_collapse {
                     if let Some(g) = sess.char_settings.channel_groups.iter_mut().find(|g| g.id == gid) {
                         g.collapsed = !g.collapsed;
+                        sess.save_char_settings();
+                    }
+                }
+                if let Some((gid, new_name)) = rename_ch_folder {
+                    if crate::chat::sidebar_folders::rename_group_in_vec(
+                        &mut sess.char_settings.channel_groups,
+                        &gid,
+                        &new_name,
+                    ) {
                         sess.save_char_settings();
                     }
                 }
