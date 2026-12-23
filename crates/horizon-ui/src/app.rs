@@ -2148,8 +2148,10 @@ impl eframe::App for HorizonApp {
                     ui.separator();
 
                     let tab_h = 26.0_f32;
+                    let mut tab_drag = crate::chat::tab_drag::TopTabDragTracker::begin(ctx);
                     for (idx, tab) in self.tabs.iter().enumerate() {
                         let is_active = idx == self.active_tab_idx;
+                        let is_being_dragged = tab_drag.is_dragging_source(idx);
                         let mentions = tab.unread_mentions();
                         let has_unread = tab.has_unread();
                         let fill = if is_active {
@@ -2169,14 +2171,17 @@ impl eframe::App for HorizonApp {
                         } else {
                             palette.text_primary
                         };
+                        let tab_label = tab.title();
                         let mut close_rect = egui::Rect::NOTHING;
                         let frame_resp = egui::Frame::new()
                             .fill(fill)
                             .corner_radius(7.0)
                             .inner_margin(egui::Margin::symmetric(8, 0))
                             .stroke(Stroke::new(
-                                1.0_f32,
-                                if is_active {
+                                if is_being_dragged { 1.5_f32 } else { 1.0_f32 },
+                                if is_being_dragged {
+                                    palette.accent
+                                } else if is_active {
                                     palette.accent_hover
                                 } else {
                                     palette.border
@@ -2201,9 +2206,9 @@ impl eframe::App for HorizonApp {
                                         }
                                     }
                                     let title = if mentions > 0 {
-                                        format!("{} ({mentions})", tab.title())
+                                        format!("{tab_label} ({mentions})")
                                     } else {
-                                        tab.title()
+                                        tab_label.clone()
                                     };
                                     ui.add(
                                         egui::Label::new(
@@ -2220,7 +2225,7 @@ impl eframe::App for HorizonApp {
                                 });
                             })
                             .response
-                            .interact(Sense::click());
+                            .interact(Sense::click_and_drag());
                         // Interact with the close button *after* the tab frame so it sits above the tab in hit-testing
                         let close_resp = ui
                             .interact(
@@ -2229,7 +2234,14 @@ impl eframe::App for HorizonApp {
                                 Sense::click(),
                             )
                             .on_hover_text("Close Tab");
-                        if close_resp.hovered() {
+                        let drop_hint = tab_drag.track_tab(
+                            idx,
+                            &tab_label,
+                            frame_resp.rect,
+                            &frame_resp,
+                            close_resp.is_pointer_button_down_on(),
+                        );
+                        if close_resp.hovered() && !tab_drag.is_dragging() {
                             ui.painter().rect_filled(
                                 close_rect,
                                 4.0,
@@ -2243,14 +2255,45 @@ impl eframe::App for HorizonApp {
                             IconKind::Close,
                             text_col,
                         );
-                        if close_resp.clicked() {
-                            close_tab_req = Some(idx);
-                        } else if frame_resp.clicked() {
-                            self.active_tab_idx = idx;
+                        if is_being_dragged {
+                            ui.painter().rect_filled(
+                                frame_resp.rect,
+                                7.0,
+                                Color32::from_rgba_unmultiplied(
+                                    0,
+                                    0,
+                                    0,
+                                    if palette.dark { 105 } else { 45 },
+                                ),
+                            );
                         }
-                        if frame_resp.middle_clicked() || close_resp.middle_clicked() {
-                            close_tab_req = Some(idx);
+                        if let Some(insert_after) = drop_hint {
+                            crate::chat::tab_drag::paint_tab_drop_indicator(
+                                ui.painter(),
+                                frame_resp.rect,
+                                insert_after,
+                                palette.accent_hover,
+                            );
                         }
+                        if !tab_drag.is_dragging() {
+                            if close_resp.clicked() {
+                                close_tab_req = Some(idx);
+                            } else if frame_resp.clicked() {
+                                self.active_tab_idx = idx;
+                            }
+                            if frame_resp.middle_clicked() || close_resp.middle_clicked() {
+                                close_tab_req = Some(idx);
+                            }
+                        }
+                    }
+                    if let Some(op) = tab_drag.finish(ctx, &palette) {
+                        crate::chat::tab_drag::reorder_tabs(
+                            &mut self.tabs,
+                            &mut self.active_tab_idx,
+                            op.from_idx,
+                            op.to_idx,
+                            op.insert_after,
+                        );
                     }
 
                     if self.tabs.len() < MAX_TABS {
