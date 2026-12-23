@@ -11,6 +11,8 @@ mod cache;
 mod char_select;
 mod chat;
 mod chat_overlays;
+#[cfg(any(debug_assertions, feature = "dev-tools"))]
+mod dev_tools;
 mod emoji;
 mod fonts;
 mod friend_modal;

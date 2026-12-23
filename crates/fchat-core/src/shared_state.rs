@@ -161,6 +161,14 @@ impl SharedServerState {
             .map(Vec::len)
             .unwrap_or(0)
     }
+
+    /// Return the number of distinct senders currently cached in `user_ads`.
+    pub fn user_ad_sender_count(&self) -> usize {
+        self.user_ads
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
 }
 
 fn prune_user_ads(

@@ -11,7 +11,15 @@ ICON_ROOT="$HOME/.local/share/icons/hicolor"
 APP_DIR="$HOME/.local/share/applications"
 DESKTOP_DST="$APP_DIR/feather.desktop"
 
-if [[ ! -x "$BIN_SRC" ]]; then
+DEV_MODE=false
+if [[ "${1:-}" == "--dev" ]]; then
+  DEV_MODE=true
+fi
+
+if [[ "$DEV_MODE" == "true" ]]; then
+  echo "Building Feather (release + dev-tools)..."
+  cargo build --manifest-path "$SCRIPT_DIR/Cargo.toml" --release --features dev-tools
+elif [[ ! -x "$BIN_SRC" ]]; then
   echo "Release binary not found at $BIN_SRC — building it now..."
   cargo build --manifest-path "$SCRIPT_DIR/Cargo.toml" --release
 fi

@@ -226,6 +226,8 @@ pub struct HorizonApp {
     expanded_ads: HashSet<u64>,
     revealed_spoilers: HashSet<String>,
     collapsed_embeds: HashSet<String>,
+    #[cfg(any(debug_assertions, feature = "dev-tools"))]
+    dev_tools: crate::dev_tools::DevToolsState,
 
     // Shared caches
     profiles: HashMap<String, CharacterProfile>,
@@ -360,6 +362,8 @@ impl HorizonApp {
             expanded_ads: HashSet::new(),
             revealed_spoilers: HashSet::new(),
             collapsed_embeds: HashSet::new(),
+            #[cfg(any(debug_assertions, feature = "dev-tools"))]
+            dev_tools: crate::dev_tools::DevToolsState::default(),
             profiles: HashMap::new(),
             loading_profiles: HashSet::new(),
             auto_fetched_profiles: HashSet::new(),
@@ -2372,6 +2376,33 @@ impl eframe::App for HorizonApp {
                         {
                             open_settings_req = true;
                         }
+                        #[cfg(any(debug_assertions, feature = "dev-tools"))]
+                        {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Dev")
+                                            .small()
+                                            .color(if self.dev_tools.open {
+                                                Color32::WHITE
+                                            } else {
+                                                palette.text_muted
+                                            }),
+                                    )
+                                    .fill(if self.dev_tools.open {
+                                        palette.accent
+                                    } else {
+                                        palette.panel_bg
+                                    })
+                                    .stroke(Stroke::new(1.0_f32, palette.border))
+                                    .corner_radius(6.0),
+                                )
+                                .on_hover_text("Toggle Feather Dev Tools (F12)")
+                                .clicked()
+                            {
+                                self.dev_tools.open = !self.dev_tools.open;
+                            }
+                        }
                         if let Some(rel) = self.modals.update_checker.available.clone() {
                             if ui
                                 .add(
@@ -2546,6 +2577,56 @@ impl eframe::App for HorizonApp {
         }
 
         // Render active modal window on top
+        #[cfg(any(debug_assertions, feature = "dev-tools"))]
+        {
+            if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
+                self.dev_tools.open = !self.dev_tools.open;
+            }
+            if self.dev_tools.open {
+                let mut shared_online_chars = 0usize;
+                let mut shared_user_ads = 0usize;
+                for shared in self.shared_servers.values() {
+                    shared_online_chars += shared.characters_read().len();
+                    shared_user_ads += shared.user_ad_sender_count();
+                }
+                let mut summary = crate::dev_tools::AppMemSummary {
+                    open_tabs: self.tabs.len(),
+                    cached_profiles: self.profiles.len(),
+                    eicon_index_len: self.eicon_index.len(),
+                    shared_online_chars,
+                    shared_user_ads,
+                    ..Default::default()
+                };
+                for tab in &self.tabs {
+                    if let TabMode::Connected(sess) = &tab.mode {
+                        if sess.status == ConnectionStatus::Connected {
+                            summary.connected_tabs += 1;
+                        }
+                        summary.open_pms += sess.private_convs.len();
+                        summary.open_channels += sess.channel_convs.len();
+                        summary.total_messages_in_ram += sess.console.chat_messages.len()
+                            + sess.console.ad_messages.len()
+                            + sess.console.both_messages.len();
+                        for c in &sess.private_convs {
+                            summary.total_messages_in_ram +=
+                                c.chat_messages.len() + c.ad_messages.len() + c.both_messages.len();
+                        }
+                        for c in &sess.channel_convs {
+                            summary.total_messages_in_ram +=
+                                c.chat_messages.len() + c.ad_messages.len() + c.both_messages.len();
+                        }
+                    }
+                }
+                self.dev_tools.refresh_if_due(false, || self.images.memory_stats());
+                match self.dev_tools.show(ctx, &summary, &palette) {
+                    crate::dev_tools::DevToolsAction::ClearImageCache => {
+                        self.images.clear_all_textures();
+                        self.dev_tools.refresh_if_due(true, || self.images.memory_stats());
+                    }
+                    crate::dev_tools::DevToolsAction::None => {}
+                }
+            }
+        }
         if self.modals.active == ActiveModal::Settings && self.modals.system_fonts.is_empty() {
             self.open_settings_modal();
         }

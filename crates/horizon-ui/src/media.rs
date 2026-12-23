@@ -536,6 +536,82 @@ impl ImageCache {
     }
 }
 
+#[cfg(any(debug_assertions, feature = "dev-tools"))]
+#[derive(Debug, Clone)]
+pub struct HeavyTextureEntry {
+    pub key: String,
+    pub bytes: usize,
+    pub size: [u32; 2],
+    pub frames: usize,
+}
+
+#[cfg(any(debug_assertions, feature = "dev-tools"))]
+#[derive(Debug, Clone, Default)]
+pub struct ImageCacheStats {
+    pub total_count: usize,
+    pub total_bytes: usize,
+    pub avatar_count: usize,
+    pub avatar_bytes: usize,
+    pub eicon_count: usize,
+    pub eicon_bytes: usize,
+    pub external_count: usize,
+    pub external_bytes: usize,
+    pub animated_count: usize,
+    pub animated_frames: usize,
+    pub animated_bytes: usize,
+    pub in_flight: usize,
+    pub pending_fetches: usize,
+    pub failed_count: usize,
+    pub top_heaviest: Vec<HeavyTextureEntry>,
+}
+
+#[cfg(any(debug_assertions, feature = "dev-tools"))]
+impl ImageCache {
+    pub fn memory_stats(&self) -> ImageCacheStats {
+        let mut st = ImageCacheStats {
+            in_flight: self.in_flight.len(),
+            pending_fetches: self.pending_fetches.len(),
+            failed_count: self.failed_until.len(),
+            ..Default::default()
+        };
+        let mut entries = Vec::with_capacity(self.loaded.len());
+        for (key, tex) in &self.loaded {
+            st.total_count += 1;
+            st.total_bytes += tex.bytes;
+            if key.contains("/images/avatar/") {
+                st.avatar_count += 1;
+                st.avatar_bytes += tex.bytes;
+            } else if key.contains("/images/eicon/") {
+                st.eicon_count += 1;
+                st.eicon_bytes += tex.bytes;
+            } else {
+                st.external_count += 1;
+                st.external_bytes += tex.bytes;
+            }
+            if tex.frames.len() > 1 {
+                st.animated_count += 1;
+                st.animated_frames += tex.frames.len();
+                st.animated_bytes += tex.bytes;
+            }
+            entries.push(HeavyTextureEntry {
+                key: key.clone(),
+                bytes: tex.bytes,
+                size: tex.size,
+                frames: tex.frames.len(),
+            });
+        }
+        entries.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+        entries.truncate(10);
+        st.top_heaviest = entries;
+        st
+    }
+
+    pub fn clear_all_textures(&mut self) {
+        self.loaded.clear();
+        self.failed_until.clear();
+    }
+}
+
 /// Remove and return the URL with the highest fetch priority (breaking ties deterministically).
 fn pop_highest_priority_pending(pending: &mut HashMap<String, u32>) -> Option<String> {
     let best_key = pending
