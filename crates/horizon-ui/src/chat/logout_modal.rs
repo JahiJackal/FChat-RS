@@ -27,7 +27,7 @@ pub fn show_logout_confirm_modal(
         ctx,
         "confirm_logout_character",
         "Log Out Character?",
-        [420.0, 210.0],
+        [460.0, 250.0],
         palette,
         &mut open,
         |ui| {
@@ -53,11 +53,15 @@ pub fn show_logout_confirm_modal(
                 .color(palette.text_muted),
             );
 
-            ui.add_space(14.0);
+            ui.add_space(12.0);
             ui.separator();
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let footer_w = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(footer_w, 32.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if ui
                         .add(
                             egui::Button::new(
@@ -68,7 +72,7 @@ pub fn show_logout_confirm_modal(
                             .fill(palette.danger)
                             .stroke(Stroke::NONE)
                             .corner_radius(6.0)
-                            .min_size(egui::vec2(96.0, 28.0)),
+                            .min_size(egui::vec2(96.0, 30.0)),
                         )
                         .clicked()
                     {
@@ -80,14 +84,14 @@ pub fn show_logout_confirm_modal(
                                 .fill(palette.panel_bg)
                                 .stroke(Stroke::new(1.0_f32, palette.border))
                                 .corner_radius(6.0)
-                                .min_size(egui::vec2(84.0, 28.0)),
+                                .min_size(egui::vec2(84.0, 30.0)),
                         )
                         .clicked()
                     {
                         cancelled = true;
                     }
-                });
-            });
+                },
+            );
         },
     );
 
