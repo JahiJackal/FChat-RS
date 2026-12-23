@@ -27,42 +27,35 @@ pub fn show_logout_confirm_modal(
         ctx,
         "confirm_logout_character",
         "Log Out Character?",
-        [400.0, 170.0],
+        [420.0, 210.0],
         palette,
         &mut open,
         |ui| {
-            let footer_h = 38.0;
-            let body_h = (ui.available_height() - footer_h).max(50.0);
-
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), body_h),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new("Are you sure you want to log out")
-                                .color(palette.text_primary),
-                        );
-                        ui.label(
-                            RichText::new(&char_name)
-                                .family(bold_font_family())
-                                .color(palette.accent_hover),
-                        );
-                        ui.label(RichText::new("?").color(palette.text_primary));
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(
-                            "This will disconnect this character tab and return to the login screen.",
-                        )
-                        .small()
-                        .color(palette.text_muted),
-                    );
-                },
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Are you sure you want to log out")
+                        .color(palette.text_primary),
+                );
+                ui.label(
+                    RichText::new(&char_name)
+                        .family(bold_font_family())
+                        .color(palette.accent_hover),
+                );
+                ui.label(RichText::new("?").color(palette.text_primary));
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "This will disconnect this character tab and return to the login screen.",
+                )
+                .small()
+                .color(palette.text_muted),
             );
 
+            ui.add_space(14.0);
             ui.separator();
-            ui.add_space(4.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
