@@ -49,6 +49,7 @@ pub enum ActiveModal {
     RecentConversations,
     VisualizeMeasurement,
     ConfirmVanish,
+    ConfirmLogout,
     EditCharacterPrefix,
 }
 
@@ -304,6 +305,7 @@ pub enum ModalAction {
     PickImageToUpload(String),
     CheckForUpdates,
     RefreshSiteCounts,
+    ConfirmLogout,
 }
 
 pub fn render_modals(
@@ -564,6 +566,15 @@ pub fn render_modals(
                 ctx,
                 modals,
                 general,
+                palette,
+                &mut actions,
+            );
+        }
+        ActiveModal::ConfirmLogout => {
+            crate::chat::logout_modal::show_logout_confirm_modal(
+                ctx,
+                modals,
+                session.as_deref(),
                 palette,
                 &mut actions,
             );

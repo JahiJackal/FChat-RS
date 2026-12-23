@@ -1192,6 +1192,27 @@ impl HorizonApp {
         });
     }
 
+    fn logout_active_tab(&mut self) {
+        let active_idx = self.active_tab_idx;
+        if let TabMode::Connected(mut sess) = std::mem::replace(
+            &mut self.tabs[active_idx].mode,
+            TabMode::Login(LoginForm {
+                account: self.general.account.clone(),
+                password: self
+                    .settings_store
+                    .load_password(&self.general.account)
+                    .unwrap_or_default(),
+                host: self.general.host.clone(),
+                save_login: self.general.save_login,
+                auto_login: self.general.auto_login,
+                logging_in: false,
+                error: None,
+            }),
+        ) {
+            sess.disconnect();
+        }
+    }
+
     fn execute_modal_actions(&mut self, ctx: &egui::Context, actions: Vec<ModalAction>) {
         for act in actions {
             match act {
@@ -1308,6 +1329,9 @@ impl HorizonApp {
                         .unwrap_or_else(default_data_dir);
                     self.log_store = LogStore::new(new_log_root);
                     self.modals.log_loaded_key.clear();
+                }
+                ModalAction::ConfirmLogout => {
+                    self.logout_active_tab();
                 }
                 ModalAction::PickBackupFile => {
                     let tx = self.bg_tx.clone();
@@ -2455,7 +2479,7 @@ impl eframe::App for HorizonApp {
         } else {
             // Connected 3-column Horizon Chat View!
             if let TabMode::Connected(sess) = &mut self.tabs[active_idx].mode {
-                let (acts, do_logout) = render_chat_view(
+                let acts = render_chat_view(
                     ctx,
                     sess,
                     &mut self.general,
@@ -2486,7 +2510,6 @@ impl eframe::App for HorizonApp {
                     &mut self.collapsed_embeds,
                 );
                 pending_actions.extend(acts);
-                logout_to_chars = do_logout;
 
                 if sess.status != ConnectionStatus::Connected {
                     let screen = ctx.screen_rect();
@@ -2519,23 +2542,7 @@ impl eframe::App for HorizonApp {
             self.connect_character(active_idx, ch_name);
         }
         if logout_to_chars {
-            if let TabMode::Connected(mut sess) = std::mem::replace(
-                &mut self.tabs[active_idx].mode,
-                TabMode::Login(LoginForm {
-                    account: self.general.account.clone(),
-                    password: self
-                        .settings_store
-                        .load_password(&self.general.account)
-                        .unwrap_or_default(),
-                    host: self.general.host.clone(),
-                    save_login: self.general.save_login,
-                    auto_login: self.general.auto_login,
-                    logging_in: false,
-                    error: None,
-                }),
-            ) {
-                sess.disconnect();
-            }
+            self.logout_active_tab();
         }
 
         // Render active modal window on top
@@ -2757,9 +2764,8 @@ fn render_chat_view(
     expanded_ads: &mut HashSet<u64>,
     revealed_spoilers: &mut HashSet<String>,
     collapsed_embeds: &mut HashSet<String>,
-) -> (Vec<ModalAction>, bool) {
+) -> Vec<ModalAction> {
     let mut actions = Vec::new();
-    let mut do_logout = false;
     clear_hovered_character(ctx);
 
     // ─── LEFT SIDEBAR ───────────────────────────────────────────────
@@ -2931,7 +2937,7 @@ fn render_chat_view(
                             0 => modals.active = ActiveModal::CharacterSearch,
                             1 => modals.active = ActiveModal::AdLauncher,
                             2 => modals.active = ActiveModal::Settings,
-                            3 => do_logout = true,
+                            3 => modals.active = ActiveModal::ConfirmLogout,
                             _ => {}
                         }
                     }
@@ -5785,7 +5791,7 @@ fn render_chat_view(
             }
         });
 
-    (actions, do_logout)
+    actions
 }
 
 /// Sleek modern Console card matching the left sidebar's PM & Channel cards.

@@ -1,5 +1,6 @@
 pub mod connecting_overlay;
 pub mod eicon_picker;
+pub mod logout_modal;
 pub mod prefix_modal;
 pub mod sidebar_folders;
 pub mod status_card;
