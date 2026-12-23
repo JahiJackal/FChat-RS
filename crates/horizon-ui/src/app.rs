@@ -5909,19 +5909,27 @@ fn render_chat_message_group(
     };
 
     let chars = sess.characters_read();
-    let default_embeds = is_dm
-        && sess
-            .active_conversation()
+    let (partner_is_friend, partner_is_bookmarked) = if is_dm {
+        sess.active_conversation()
             .partner
             .as_deref()
             .map(|p| {
-                sess.is_character_friend(p)
-                    || chars
-                        .get(&p.to_lowercase())
-                        .map(|c| c.is_friend || c.is_bookmarked)
-                        .unwrap_or(false)
+                let ch = chars.get(&p.to_lowercase());
+                let is_friend =
+                    sess.is_character_friend(p) || ch.map(|c| c.is_friend).unwrap_or(false);
+                let is_bookmarked = ch.map(|c| c.is_bookmarked).unwrap_or(false);
+                (is_friend, is_bookmarked)
             })
-            .unwrap_or(false);
+            .unwrap_or((false, false))
+    } else {
+        (false, false)
+    };
+    let default_embeds = general.media_embed_policy.allows_by_default(
+        is_dm,
+        is_console,
+        partner_is_friend,
+        partner_is_bookmarked,
+    );
     let allow_dm_embeds = sess
         .char_settings
         .conversation_settings

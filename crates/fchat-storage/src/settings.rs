@@ -138,6 +138,55 @@ pub enum ChatLayoutMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MediaEmbedPolicy {
+    /// Embed media automatically in DMs with friends and bookmarks (default).
+    #[default]
+    FriendsAndBookmarks,
+    /// Embed media automatically only in DMs with friends.
+    FriendsOnly,
+    /// Embed media automatically in all DMs and channels.
+    Always,
+    /// Never embed media automatically (per-conversation overrides still apply).
+    Never,
+}
+
+impl MediaEmbedPolicy {
+    pub const ALL: [MediaEmbedPolicy; 4] = [
+        MediaEmbedPolicy::FriendsAndBookmarks,
+        MediaEmbedPolicy::FriendsOnly,
+        MediaEmbedPolicy::Always,
+        MediaEmbedPolicy::Never,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::FriendsAndBookmarks => "Only with friends and bookmarks",
+            Self::FriendsOnly => "Only with friends",
+            Self::Always => "Always",
+            Self::Never => "Never",
+        }
+    }
+
+    pub fn allows_by_default(
+        &self,
+        is_dm: bool,
+        is_console: bool,
+        is_friend: bool,
+        is_bookmarked: bool,
+    ) -> bool {
+        if is_console {
+            return false;
+        }
+        match self {
+            Self::FriendsAndBookmarks => is_dm && (is_friend || is_bookmarked),
+            Self::FriendsOnly => is_dm && is_friend,
+            Self::Always => true,
+            Self::Never => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum GalleryMode {
     /// Clean aspect-preserving thumbnail grid with full-resolution hover preview (default).
     #[default]
@@ -434,6 +483,7 @@ pub struct GeneralSettings {
     pub show_horizon_portraits: bool,
     pub show_horizon_name_colors: bool,
     pub animated_eicons: bool,
+    pub media_embed_policy: MediaEmbedPolicy,
     pub use_12_hour_time: bool,
     pub show_seconds: bool,
     pub enter_send: bool,
@@ -495,6 +545,7 @@ impl Default for GeneralSettings {
             show_horizon_portraits: true,
             show_horizon_name_colors: true,
             animated_eicons: true,
+            media_embed_policy: MediaEmbedPolicy::default(),
             use_12_hour_time: false,
             show_seconds: false,
             enter_send: true,
@@ -944,5 +995,35 @@ mod tests {
         assert!(general.set_character_prefix("Bob", "★"));
         assert!(general.remove_character_prefix("bob"));
         assert_eq!(general.character_prefix("Bob"), None);
+    }
+
+    #[test]
+    fn test_media_embed_policy_rules() {
+        // Default is FriendsAndBookmarks
+        assert_eq!(
+            GeneralSettings::default().media_embed_policy,
+            MediaEmbedPolicy::FriendsAndBookmarks
+        );
+
+        let fb = MediaEmbedPolicy::FriendsAndBookmarks;
+        assert!(fb.allows_by_default(true, false, true, false));
+        assert!(fb.allows_by_default(true, false, false, true));
+        assert!(!fb.allows_by_default(true, false, false, false));
+        assert!(!fb.allows_by_default(false, false, true, true)); // channel
+        assert!(!fb.allows_by_default(false, true, true, true)); // console
+
+        let fo = MediaEmbedPolicy::FriendsOnly;
+        assert!(fo.allows_by_default(true, false, true, false));
+        assert!(!fo.allows_by_default(true, false, false, true)); // bookmark only
+        assert!(!fo.allows_by_default(false, false, true, false)); // channel
+
+        let always = MediaEmbedPolicy::Always;
+        assert!(always.allows_by_default(true, false, false, false));
+        assert!(always.allows_by_default(false, false, false, false)); // channel
+        assert!(!always.allows_by_default(false, true, false, false)); // console
+
+        let never = MediaEmbedPolicy::Never;
+        assert!(!never.allows_by_default(true, false, true, true));
+        assert!(!never.allows_by_default(false, false, true, true));
     }
 }

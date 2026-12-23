@@ -2781,11 +2781,9 @@ fn show_conversation_settings(
                 }
             });
             ui.label(
-                RichText::new(if is_channel {
-                    "Default: disabled in channels. Choose Enable to display inline media embeds here."
-                } else {
-                    "Default: enabled automatically for friends and bookmarks."
-                })
+                RichText::new(
+                    "Default: follows your global media embed setting (Settings → Chat & BBCode).",
+                )
                 .small()
                 .color(palette.text_muted),
             );

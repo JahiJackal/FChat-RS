@@ -7,7 +7,9 @@ use crate::theme::ThemePalette;
 use egui::{Color32, RichText, ScrollArea, Sense, Stroke, Vec2};
 use fchat_core::SoundId;
 use fchat_protocol::CLIENT_VERSION;
-use fchat_storage::{ChatLayoutMode, ColorblindMode, EmojiStyle, GeneralSettings, ThemeKind};
+use fchat_storage::{
+    ChatLayoutMode, ColorblindMode, EmojiStyle, GeneralSettings, MediaEmbedPolicy, ThemeKind,
+};
 use std::path::PathBuf;
 
 const SETTINGS_CATEGORIES: [(usize, &str); 6] = [
@@ -547,6 +549,25 @@ fn render_chat_bbcode_tab(
     ui.checkbox(
         &mut general.show_join_messages,
         "Show channel join/leave messages",
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label("Inline media embeds:");
+        egui::ComboBox::from_id_salt("media_embed_policy_combo")
+            .selected_text(general.media_embed_policy.label())
+            .width(230.0)
+            .show_ui(ui, |ui| {
+                for policy in MediaEmbedPolicy::ALL {
+                    ui.selectable_value(&mut general.media_embed_policy, policy, policy.label());
+                }
+            });
+    });
+    ui.label(
+        RichText::new(
+            "Controls when image & GIF links auto-embed in chat. Can still be overridden per conversation.",
+        )
+        .small()
+        .color(palette.text_muted),
     );
     ui.add_space(6.0);
     ui.label("Disallowed BBCode tags (comma-separated, e.g. eicon,color):");
