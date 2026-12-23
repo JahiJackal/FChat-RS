@@ -382,6 +382,10 @@ fn render_appearance_tab(
         &mut general.message_grouping,
         "Group consecutive messages (Modern layout)",
     );
+    ui.checkbox(
+        &mut general.show_user_message_dividers,
+        "Show divider line between messages from different users",
+    );
     ui.checkbox(&mut general.show_avatars, "Show character avatars");
     ui.checkbox(
         &mut general.show_horizon_portraits,

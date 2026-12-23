@@ -4706,8 +4706,11 @@ fn render_chat_view(
                     let today = Local::now().date_naive();
                     let show_date_dividers = conv_kind != ConversationKind::Console;
                     let mut prev_date: Option<chrono::NaiveDate> = None;
+                    let mut prev_sender: Option<&str> = None;
+                    let mut just_drew_last_read = false;
                     let viewport_bot_y = viewport_top_y + feed_height;
                     for (group_idx, group) in groups.iter().enumerate() {
+                        let mut drew_date_divider = false;
                         if show_date_dividers {
                             if let Some(first) = group.first() {
                                 let msg_date = first.time.with_timezone(&Local).date_naive();
@@ -4717,10 +4720,52 @@ fn render_chat_view(
                                     crate::chat_overlays::render_date_divider(
                                         ui, msg_date, today, palette,
                                     );
+                                    drew_date_divider = true;
                                 }
                                 prev_date = Some(msg_date);
                             }
                         }
+                        if let Some(first) = group.first() {
+                            let is_user_msg =
+                                first.msg_type != LogMessageType::Event && !first.sender.is_empty();
+                            if general.show_user_message_dividers
+                                && conv_kind != ConversationKind::Console
+                                && is_user_msg
+                                && !drew_date_divider
+                                && !just_drew_last_read
+                            {
+                                if let Some(prev_s) = prev_sender {
+                                    if !prev_s.eq_ignore_ascii_case(&first.sender) {
+                                        let w = ui.available_width();
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(w, 6.0),
+                                            Sense::hover(),
+                                        );
+                                        let y = rect.center().y;
+                                        let line_col = Color32::from_rgba_unmultiplied(
+                                            palette.border.r(),
+                                            palette.border.g(),
+                                            palette.border.b(),
+                                            if palette.dark { 150 } else { 180 },
+                                        );
+                                        ui.painter().line_segment(
+                                            [
+                                                egui::pos2(rect.min.x + 8.0, y),
+                                                egui::pos2(rect.max.x - 8.0, y),
+                                            ],
+                                            Stroke::new(1.0_f32, line_col),
+                                        );
+                                    }
+                                }
+                            }
+                            prev_sender = if is_user_msg {
+                                Some(first.sender.as_str())
+                            } else {
+                                None
+                            };
+                        }
+                        just_drew_last_read = false;
+
                         let group_top_y = ui.cursor().min.y;
                         let is_visible = group_top_y >= viewport_top_y - 400.0
                             && group_top_y <= viewport_bot_y + 120.0;
@@ -4758,6 +4803,7 @@ fn render_chat_view(
                             .unwrap_or(false)
                         {
                             ui.add(egui::Separator::default().spacing(4.0));
+                            just_drew_last_read = true;
                         }
                     }
                     images.reset_fetch_priority();
