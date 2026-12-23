@@ -188,6 +188,8 @@ fn render_eicon_tile(
     });
 }
 
+const EICON_PICKER_LAST_FRAME_ID: &str = "fchat_rs_eicon_picker_last_frame";
+
 #[allow(clippy::too_many_arguments)]
 pub fn show_eicon_picker(
     ctx: &egui::Context,
@@ -200,6 +202,13 @@ pub fn show_eicon_picker(
     eicon_syncing: bool,
     actions: &mut Vec<ModalAction>,
 ) {
+    let cur_frame = ctx.cumulative_pass_nr();
+    let last_frame = ctx
+        .data(|d| d.get_temp::<u64>(egui::Id::new(EICON_PICKER_LAST_FRAME_ID)))
+        .unwrap_or(0);
+    let just_opened = last_frame == 0 || cur_frame > last_frame + 1;
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(EICON_PICKER_LAST_FRAME_ID), cur_frame));
+
     let mut open = true;
     let mut picked_eicon: Option<(String, bool)> = None;
     let mut toggle_pin: Option<(String, bool)> = None;
@@ -233,6 +242,9 @@ pub fn show_eicon_picker(
                         .hint_text("Search eicons by name...")
                         .desired_width(search_w),
                 );
+                if just_opened {
+                    resp.request_focus();
+                }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     enter_pressed = true;
                     shift_held_on_enter = ui.input(|i| i.modifiers.shift);
@@ -241,6 +253,7 @@ pub fn show_eicon_picker(
                     && ui.small_button("×").on_hover_text("Clear search").clicked()
                 {
                     modals.eicon_query.clear();
+                    resp.request_focus();
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
