@@ -3610,38 +3610,111 @@ fn render_chat_view(
                 }
 
                 if let Some(op) = drag_tracker.finish(ctx, palette) {
-                    match op.kind {
-                        SidebarDragKind::Private(_) => {
-                            sess.reorder_private_conversation(
-                                &op.from_key,
-                                &op.to_key,
-                                op.insert_after,
-                            );
-                        }
-                        SidebarDragKind::PrivateFolder => {
-                            if crate::chat::sidebar_folders::reorder_groups_vec(
-                                &mut sess.char_settings.pm_groups,
-                                &op.from_key,
-                                &op.to_key,
-                                op.insert_after,
-                            ) {
-                                sess.save_char_settings();
+                    match op {
+                        crate::sidebar_list::SidebarReorderOp::Reorder {
+                            kind,
+                            from_key,
+                            to_key,
+                            insert_after,
+                            target_group,
+                        } => match kind {
+                            SidebarDragKind::Private(src_group) => {
+                                if src_group != target_group {
+                                    if let Some(partner) = sess
+                                        .private_convs
+                                        .iter()
+                                        .find(|p| p.key == from_key)
+                                        .map(|p| {
+                                            p.partner.as_deref().unwrap_or(&p.name).to_string()
+                                        })
+                                    {
+                                        crate::chat::sidebar_folders::move_item_to_group(
+                                            &mut sess.char_settings.pm_groups,
+                                            target_group.as_deref(),
+                                            &partner,
+                                        );
+                                        sess.save_char_settings();
+                                    }
+                                }
+                                sess.reorder_private_conversation(
+                                    &from_key,
+                                    &to_key,
+                                    insert_after,
+                                );
                             }
-                        }
-                        SidebarDragKind::Channel(_) => {
-                            sess.reorder_channel_conversation(
-                                &op.from_key,
-                                &op.to_key,
-                                op.insert_after,
-                            );
-                        }
-                        SidebarDragKind::ChannelFolder => {
-                            if crate::chat::sidebar_folders::reorder_groups_vec(
-                                &mut sess.char_settings.channel_groups,
-                                &op.from_key,
-                                &op.to_key,
-                                op.insert_after,
-                            ) {
+                            SidebarDragKind::PrivateFolder => {
+                                if crate::chat::sidebar_folders::reorder_groups_vec(
+                                    &mut sess.char_settings.pm_groups,
+                                    &from_key,
+                                    &to_key,
+                                    insert_after,
+                                ) {
+                                    sess.save_char_settings();
+                                }
+                            }
+                            SidebarDragKind::Channel(src_group) => {
+                                if src_group != target_group {
+                                    if let Some(cid) = sess
+                                        .channel_convs
+                                        .iter()
+                                        .find(|c| c.key == from_key)
+                                        .and_then(|c| c.channel_id.clone())
+                                    {
+                                        crate::chat::sidebar_folders::move_item_to_group(
+                                            &mut sess.char_settings.channel_groups,
+                                            target_group.as_deref(),
+                                            &cid,
+                                        );
+                                        sess.save_char_settings();
+                                    }
+                                }
+                                sess.reorder_channel_conversation(
+                                    &from_key,
+                                    &to_key,
+                                    insert_after,
+                                );
+                            }
+                            SidebarDragKind::ChannelFolder => {
+                                if crate::chat::sidebar_folders::reorder_groups_vec(
+                                    &mut sess.char_settings.channel_groups,
+                                    &from_key,
+                                    &to_key,
+                                    insert_after,
+                                ) {
+                                    sess.save_char_settings();
+                                }
+                            }
+                        },
+                        crate::sidebar_list::SidebarReorderOp::MoveIntoFolder {
+                            is_pm,
+                            from_key,
+                            folder_id,
+                        } => {
+                            if is_pm {
+                                if let Some(partner) = sess
+                                    .private_convs
+                                    .iter()
+                                    .find(|p| p.key == from_key)
+                                    .map(|p| p.partner.as_deref().unwrap_or(&p.name).to_string())
+                                {
+                                    crate::chat::sidebar_folders::move_item_to_group(
+                                        &mut sess.char_settings.pm_groups,
+                                        Some(&folder_id),
+                                        &partner,
+                                    );
+                                    sess.save_char_settings();
+                                }
+                            } else if let Some(cid) = sess
+                                .channel_convs
+                                .iter()
+                                .find(|c| c.key == from_key)
+                                .and_then(|c| c.channel_id.clone())
+                            {
+                                crate::chat::sidebar_folders::move_item_to_group(
+                                    &mut sess.char_settings.channel_groups,
+                                    Some(&folder_id),
+                                    &cid,
+                                );
                                 sess.save_char_settings();
                             }
                         }

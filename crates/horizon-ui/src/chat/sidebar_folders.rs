@@ -110,11 +110,20 @@ pub fn render_sidebar_folder_header(
         &row_resp,
         false,
     );
+    let is_pm_folder = matches!(drag_kind, SidebarDragKind::PrivateFolder);
+    let drop_into_folder = drag.track_folder_drop(is_pm_folder, group_id, row_rect);
     let is_being_dragged = drag.is_dragging_source(&drag_kind, group_id);
     let hovered = !drag.is_dragging() && row_resp.hovered();
 
     let show_unread_badge = collapsed && unread != UnreadState::None;
-    let fill = if hovered {
+    let fill = if drop_into_folder {
+        Color32::from_rgba_unmultiplied(
+            palette.accent.r(),
+            palette.accent.g(),
+            palette.accent.b(),
+            65,
+        )
+    } else if hovered {
         palette.border
     } else if show_unread_badge {
         if palette.dark {
@@ -130,7 +139,9 @@ pub fn render_sidebar_folder_header(
     } else {
         Color32::TRANSPARENT
     };
-    let border_col = if is_being_dragged {
+    let border_col = if drop_into_folder {
+        palette.accent_hover
+    } else if is_being_dragged {
         palette.accent
     } else if show_unread_badge {
         match unread {
@@ -150,7 +161,14 @@ pub fn render_sidebar_folder_header(
             row_rect,
             4.0,
             fill,
-            Stroke::new(if is_being_dragged { 1.5_f32 } else { 1.0_f32 }, border_col),
+            Stroke::new(
+                if is_being_dragged || drop_into_folder {
+                    1.5_f32
+                } else {
+                    1.0_f32
+                },
+                border_col,
+            ),
             egui::StrokeKind::Inside,
         );
     }
