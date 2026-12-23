@@ -2032,7 +2032,7 @@ fn show_manage_channel(
         ctx,
         "manage_channel",
         format!("Manage Channel: {}", active.name),
-        [600.0, 480.0],
+        [640.0, 520.0],
         palette,
         &mut open,
         |ui| {
@@ -2040,11 +2040,18 @@ fn show_manage_channel(
             ui.separator();
 
             ui.label("Channel Description (BBCode):");
-            ui.add(
-                egui::TextEdit::multiline(&mut modals.manage_desc_draft)
-                    .desired_rows(6)
-                    .desired_width(f32::INFINITY),
-            );
+            egui::ScrollArea::vertical()
+                .id_salt("manage_channel_desc_scroll")
+                .max_height(220.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let w = ui.available_width();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut modals.manage_desc_draft)
+                            .desired_rows(10)
+                            .desired_width(w),
+                    );
+                });
             ui.horizontal(|ui| {
                 if ui.button("Save Description").clicked() {
                     sess.send_protocol(ClientCommand::Cds {
@@ -2108,6 +2115,7 @@ fn show_manage_channel(
             });
         });
     if !open {
+        modals.manage_loaded_chan.clear();
         modals.active = ActiveModal::None;
     }
 }
@@ -2135,11 +2143,18 @@ fn show_report_dialog(
                 ui.text_edit_singleline(&mut modals.report_user);
             });
             ui.label("Reason / Details:");
-            ui.add(
-                egui::TextEdit::multiline(&mut modals.report_text)
-                    .desired_rows(5)
-                    .desired_width(f32::INFINITY),
-            );
+            egui::ScrollArea::vertical()
+                .id_salt("report_text_scroll")
+                .max_height(150.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let w = ui.available_width();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut modals.report_text)
+                            .desired_rows(6)
+                            .desired_width(w),
+                    );
+                });
             if ui.button("Submit Report").clicked() && !modals.report_text.trim().is_empty() {
                 actions.push(ModalAction::SubmitReport {
                     character: sess.own_character.clone(),
@@ -3180,12 +3195,19 @@ fn show_user_memo(
                         .color(palette.text_muted),
                 );
                 ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::multiline(&mut modals.memo_draft)
-                        .desired_rows(7)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Write a note about this character..."),
-                );
+                egui::ScrollArea::vertical()
+                    .id_salt("memo_draft_scroll")
+                    .max_height(180.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let w = ui.available_width();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut modals.memo_draft)
+                                .desired_rows(7)
+                                .desired_width(w)
+                                .hint_text("Write a note about this character..."),
+                        );
+                    });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("💾 Save Memo").clicked() {
