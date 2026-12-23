@@ -467,6 +467,7 @@ pub fn import_horizon_backup(
                                 cs.channel_order = src.channel_order;
                                 cs.private_order = src.private_order;
                                 cs.channel_groups = src.channel_groups;
+                                cs.pm_groups = src.pm_groups;
                                 cs.channel_modes = src.channel_modes;
                                 cs.conversation_settings = src.conversation_settings;
                                 cs.status_history = src.status_history;

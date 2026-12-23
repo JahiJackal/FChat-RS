@@ -715,6 +715,8 @@ pub struct CharacterSettings {
     /// User-defined sidebar order for channels (lowercased channel IDs).
     pub channel_order: Vec<String>,
     pub channel_groups: Vec<ChannelGroup>,
+    /// User-defined folders for private message conversations (`channels` stores partner names).
+    pub pm_groups: Vec<ChannelGroup>,
     pub channel_modes: HashMap<String, ChannelMode>,
     pub conversation_settings: HashMap<String, ConversationSettings>,
     pub recent_private: Vec<String>,

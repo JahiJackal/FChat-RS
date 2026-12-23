@@ -221,6 +221,8 @@ pub struct HorizonApp {
     show_member_filter_panel: bool,
     new_group_name: String,
     show_new_group_input: bool,
+    new_pm_group_name: String,
+    show_new_pm_group_input: bool,
     expanded_ads: HashSet<u64>,
     revealed_spoilers: HashSet<String>,
     collapsed_embeds: HashSet<String>,
@@ -353,6 +355,8 @@ impl HorizonApp {
             show_member_filter_panel: false,
             new_group_name: String::new(),
             show_new_group_input: false,
+            new_pm_group_name: String::new(),
+            show_new_pm_group_input: false,
             expanded_ads: HashSet::new(),
             revealed_spoilers: HashSet::new(),
             collapsed_embeds: HashSet::new(),
@@ -2432,6 +2436,8 @@ impl eframe::App for HorizonApp {
                     &mut self.show_member_filter_panel,
                     &mut self.new_group_name,
                     &mut self.show_new_group_input,
+                    &mut self.new_pm_group_name,
+                    &mut self.show_new_pm_group_input,
                     &mut self.expanded_ads,
                     &mut self.revealed_spoilers,
                     &mut self.collapsed_embeds,
@@ -2703,6 +2709,8 @@ fn render_chat_view(
     show_member_filter_panel: &mut bool,
     new_group_name: &mut String,
     show_new_group_input: &mut bool,
+    new_pm_group_name: &mut String,
+    show_new_pm_group_input: &mut bool,
     expanded_ads: &mut HashSet<u64>,
     revealed_spoilers: &mut HashSet<String>,
     collapsed_embeds: &mut HashSet<String>,
@@ -3095,13 +3103,13 @@ fn render_chat_view(
                 );
 
                 ui.add_space(4.0);
-                // PMs Header (fixed single-row height; reserves '+' button first so label never touches it)
+                // PMs Header (fixed single-row height; reserves buttons first so label never touches them)
                 let pm_hdr_w = ui.available_width();
                 ui.allocate_ui_with_layout(
                     Vec2::new(pm_hdr_w, 22.0),
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         if header_icon_button(
                             ui,
                             IconKind::Plus,
@@ -3118,8 +3126,24 @@ fn render_chat_view(
                         {
                             modals.active = ActiveModal::AddPmPartner;
                         }
+                        if header_icon_button(
+                            ui,
+                            IconKind::FolderPlus,
+                            None,
+                            *show_new_pm_group_input,
+                            None,
+                            palette.text_muted,
+                            palette.text_primary,
+                            palette.panel_bg,
+                            palette.accent,
+                            "Create PM Folder",
+                        )
+                        .clicked()
+                        {
+                            *show_new_pm_group_input = !*show_new_pm_group_input;
+                        }
                         let pm_count = sess.private_convs.len();
-                        let pm_title = if ui.available_width() < 126.0 {
+                        let pm_title = if ui.available_width() < 130.0 {
                             format!("PMs ({pm_count})")
                         } else {
                             format!("Private Messages ({pm_count})")
@@ -3140,14 +3164,143 @@ fn render_chat_view(
                     },
                 );
 
+                if *show_new_pm_group_input {
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(new_pm_group_name)
+                                .hint_text("Folder name")
+                                .desired_width(130.0),
+                        );
+                        let submit = ui.small_button("Add").clicked()
+                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        if submit && !new_pm_group_name.trim().is_empty() {
+                            sess.char_settings.pm_groups.push(ChannelGroup {
+                                id: Uuid::new_v4().to_string(),
+                                name: new_pm_group_name.trim().to_string(),
+                                collapsed: false,
+                                channels: Vec::new(),
+                            });
+                            sess.save_char_settings();
+                            new_pm_group_name.clear();
+                            *show_new_pm_group_input = false;
+                        }
+                    });
+                }
+
                 let mut select_key: Option<String> = None;
                 let mut close_key: Option<String> = None;
                 let mut toggle_pin_pm: Option<String> = None;
+                let mut assign_pm_group: Option<(Option<String>, String)> = None;
+                let mut toggle_pm_folder_collapse: Option<String> = None;
+                let mut delete_pm_folder: Option<String> = None;
+                let mut grouped_pm_partners: HashSet<String> = HashSet::new();
+                let pm_groups_snapshot = sess.char_settings.pm_groups.clone();
 
                 let chars_pm = sess.characters_read();
+                // PM Folders
+                for grp in &pm_groups_snapshot {
+                    for pname in &grp.channels {
+                        grouped_pm_partners.insert(pname.to_lowercase());
+                    }
+                    let mut member_count = 0usize;
+                    let mut folder_unread = UnreadState::None;
+                    let mut folder_unread_count = 0usize;
+                    for pm in &sess.private_convs {
+                        let partner = pm.partner.as_deref().unwrap_or(&pm.name);
+                        if grp.channels.iter().any(|g| g.eq_ignore_ascii_case(partner)) {
+                            member_count += 1;
+                            folder_unread_count += pm.unread_count;
+                            folder_unread = match (folder_unread, pm.unread) {
+                                (UnreadState::Mention, _) | (_, UnreadState::Mention) => UnreadState::Mention,
+                                (UnreadState::Unread, _) | (_, UnreadState::Unread) => UnreadState::Unread,
+                                _ => UnreadState::None,
+                            };
+                        }
+                    }
+
+                    match crate::chat::sidebar_folders::render_sidebar_folder_header(
+                        ui,
+                        SidebarDragKind::PrivateFolder,
+                        &grp.id,
+                        &grp.name,
+                        grp.collapsed,
+                        member_count,
+                        folder_unread,
+                        folder_unread_count,
+                        palette,
+                        &mut drag_tracker,
+                    ) {
+                        crate::chat::sidebar_folders::FolderHeaderEvent::ToggleCollapse => {
+                            toggle_pm_folder_collapse = Some(grp.id.clone());
+                        }
+                        crate::chat::sidebar_folders::FolderHeaderEvent::Delete => {
+                            delete_pm_folder = Some(grp.id.clone());
+                        }
+                        crate::chat::sidebar_folders::FolderHeaderEvent::None => {}
+                    }
+
+                    if !grp.collapsed {
+                        ui.scope(|ui| {
+                            ui.spacing_mut().indent = 8.0;
+                            ui.indent(format!("pm_grp_body:{}", grp.id), |ui| {
+                                for pm in &sess.private_convs {
+                                    let partner = pm.partner.as_deref().unwrap_or(&pm.name);
+                                    if !grp.channels.iter().any(|g| g.eq_ignore_ascii_case(partner)) {
+                                        continue;
+                                    }
+                                    let is_sel = sess.selected_key == pm.key;
+                                    let ch_opt = chars_pm.get(&partner.to_lowercase());
+                                    let is_pinned = sess
+                                        .char_settings
+                                        .pinned_private
+                                        .iter()
+                                        .any(|p| p.eq_ignore_ascii_case(partner));
+
+                                    match render_pm_card(
+                                        ui,
+                                        &pm.key,
+                                        partner,
+                                        &pm.name,
+                                        ch_opt,
+                                        is_sel,
+                                        is_pinned,
+                                        pm.unread,
+                                        pm.unread_count,
+                                        pm.typing_status,
+                                        general,
+                                        palette,
+                                        images,
+                                        &pm_groups_snapshot,
+                                        Some(grp.id.clone()),
+                                        &mut drag_tracker,
+                                    ) {
+                                        PmRowEvent::Select => select_key = Some(pm.key.clone()),
+                                        PmRowEvent::Close => close_key = Some(pm.key.clone()),
+                                        PmRowEvent::TogglePin => toggle_pin_pm = Some(partner.to_string()),
+                                        PmRowEvent::OpenProfile => {
+                                            actions.push(ModalAction::OpenProfile(partner.to_string()));
+                                        }
+                                        PmRowEvent::MoveToGroup(gid) => {
+                                            assign_pm_group = Some((Some(gid), partner.to_string()));
+                                        }
+                                        PmRowEvent::RemoveFromGroup => {
+                                            assign_pm_group = Some((None, partner.to_string()));
+                                        }
+                                        PmRowEvent::None => {}
+                                    }
+                                }
+                            });
+                        });
+                    }
+                }
+
+                // Ungrouped PMs
                 for pm in &sess.private_convs {
-                    let is_sel = sess.selected_key == pm.key;
                     let partner = pm.partner.as_deref().unwrap_or(&pm.name);
+                    if grouped_pm_partners.contains(&partner.to_lowercase()) {
+                        continue;
+                    }
+                    let is_sel = sess.selected_key == pm.key;
                     let ch_opt = chars_pm.get(&partner.to_lowercase());
                     let is_pinned = sess
                         .char_settings
@@ -3169,6 +3322,8 @@ fn render_chat_view(
                         general,
                         palette,
                         images,
+                        &pm_groups_snapshot,
+                        None,
                         &mut drag_tracker,
                     ) {
                         PmRowEvent::Select => select_key = Some(pm.key.clone()),
@@ -3176,6 +3331,12 @@ fn render_chat_view(
                         PmRowEvent::TogglePin => toggle_pin_pm = Some(partner.to_string()),
                         PmRowEvent::OpenProfile => {
                             actions.push(ModalAction::OpenProfile(partner.to_string()));
+                        }
+                        PmRowEvent::MoveToGroup(gid) => {
+                            assign_pm_group = Some((Some(gid), partner.to_string()));
+                        }
+                        PmRowEvent::RemoveFromGroup => {
+                            assign_pm_group = Some((None, partner.to_string()));
                         }
                         PmRowEvent::None => {}
                     }
@@ -3218,7 +3379,7 @@ fn render_chat_view(
                             palette.text_primary,
                             palette.panel_bg,
                             palette.accent,
-                            "Create Channel Group",
+                            "Create Channel Folder",
                         )
                         .clicked()
                         {
@@ -3243,8 +3404,14 @@ fn render_chat_view(
 
                 if *show_new_group_input {
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(new_group_name).hint_text("Group name").desired_width(130.0));
-                        if ui.small_button("Add").clicked() && !new_group_name.trim().is_empty() {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(new_group_name)
+                                .hint_text("Folder name")
+                                .desired_width(130.0),
+                        );
+                        let submit = ui.small_button("Add").clicked()
+                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        if submit && !new_group_name.trim().is_empty() {
                             sess.char_settings.channel_groups.push(ChannelGroup {
                                 id: Uuid::new_v4().to_string(),
                                 name: new_group_name.trim().to_string(),
@@ -3259,52 +3426,94 @@ fn render_chat_view(
                 }
 
                 let mut toggle_pin_chan: Option<String> = None;
-                let mut assign_group: Option<(String, String)> = None;
+                let mut assign_group: Option<(Option<String>, String)> = None;
+                let mut toggle_ch_folder_collapse: Option<String> = None;
+                let mut delete_ch_folder: Option<String> = None;
                 let mut grouped_ids: HashSet<String> = HashSet::new();
                 let groups_snapshot = sess.char_settings.channel_groups.clone();
 
-                // Channel Groups
+                // Channel Folders
                 for grp in &groups_snapshot {
                     for cid in &grp.channels {
                         grouped_ids.insert(cid.to_lowercase());
                     }
-                    egui::CollapsingHeader::new(RichText::new(&grp.name).small().strong())
-                        .id_salt(format!("grp:{}", grp.id))
-                        .default_open(!grp.collapsed)
-                        .show(ui, |ui| {
-                            for ch in &sess.channel_convs {
-                                let cid = ch.channel_id.as_deref().unwrap_or("");
-                                if grp.channels.iter().any(|g| g.eq_ignore_ascii_case(cid)) {
-                                    let is_sel = sess.selected_key == ch.key;
-                                    let is_pinned = sess
-                                        .char_settings
-                                        .pinned_channels
-                                        .iter()
-                                        .any(|p| p.eq_ignore_ascii_case(cid));
-                                    let ev = render_channel_row(
-                                        ui,
-                                        &ch.key,
-                                        &ch.name,
-                                        is_sel,
-                                        is_pinned,
-                                        ch.unread,
-                                        ch.unread_count,
-                                        ch.ad_runner.active,
-                                        palette,
-                                        &groups_snapshot,
-                                        Some(grp.id.clone()),
-                                        &mut drag_tracker,
-                                    );
-                                    match ev {
-                                        ChannelRowEvent::Select => select_key = Some(ch.key.clone()),
-                                        ChannelRowEvent::Close => close_key = Some(ch.key.clone()),
-                                        ChannelRowEvent::TogglePin => toggle_pin_chan = Some(cid.to_string()),
-                                        ChannelRowEvent::MoveToGroup(gid) => assign_group = Some((gid, cid.to_string())),
-                                        ChannelRowEvent::None => {}
+                    let mut member_count = 0usize;
+                    let mut folder_unread = UnreadState::None;
+                    let mut folder_unread_count = 0usize;
+                    for ch in &sess.channel_convs {
+                        let cid = ch.channel_id.as_deref().unwrap_or("");
+                        if grp.channels.iter().any(|g| g.eq_ignore_ascii_case(cid)) {
+                            member_count += 1;
+                            folder_unread_count += ch.unread_count;
+                            folder_unread = match (folder_unread, ch.unread) {
+                                (UnreadState::Mention, _) | (_, UnreadState::Mention) => UnreadState::Mention,
+                                (UnreadState::Unread, _) | (_, UnreadState::Unread) => UnreadState::Unread,
+                                _ => UnreadState::None,
+                            };
+                        }
+                    }
+
+                    match crate::chat::sidebar_folders::render_sidebar_folder_header(
+                        ui,
+                        SidebarDragKind::ChannelFolder,
+                        &grp.id,
+                        &grp.name,
+                        grp.collapsed,
+                        member_count,
+                        folder_unread,
+                        folder_unread_count,
+                        palette,
+                        &mut drag_tracker,
+                    ) {
+                        crate::chat::sidebar_folders::FolderHeaderEvent::ToggleCollapse => {
+                            toggle_ch_folder_collapse = Some(grp.id.clone());
+                        }
+                        crate::chat::sidebar_folders::FolderHeaderEvent::Delete => {
+                            delete_ch_folder = Some(grp.id.clone());
+                        }
+                        crate::chat::sidebar_folders::FolderHeaderEvent::None => {}
+                    }
+
+                    if !grp.collapsed {
+                        ui.scope(|ui| {
+                            ui.spacing_mut().indent = 8.0;
+                            ui.indent(format!("ch_grp_body:{}", grp.id), |ui| {
+                                for ch in &sess.channel_convs {
+                                    let cid = ch.channel_id.as_deref().unwrap_or("");
+                                    if grp.channels.iter().any(|g| g.eq_ignore_ascii_case(cid)) {
+                                        let is_sel = sess.selected_key == ch.key;
+                                        let is_pinned = sess
+                                            .char_settings
+                                            .pinned_channels
+                                            .iter()
+                                            .any(|p| p.eq_ignore_ascii_case(cid));
+                                        let ev = render_channel_row(
+                                            ui,
+                                            &ch.key,
+                                            &ch.name,
+                                            is_sel,
+                                            is_pinned,
+                                            ch.unread,
+                                            ch.unread_count,
+                                            ch.ad_runner.active,
+                                            palette,
+                                            &groups_snapshot,
+                                            Some(grp.id.clone()),
+                                            &mut drag_tracker,
+                                        );
+                                        match ev {
+                                            ChannelRowEvent::Select => select_key = Some(ch.key.clone()),
+                                            ChannelRowEvent::Close => close_key = Some(ch.key.clone()),
+                                            ChannelRowEvent::TogglePin => toggle_pin_chan = Some(cid.to_string()),
+                                            ChannelRowEvent::MoveToGroup(gid) => assign_group = Some((Some(gid), cid.to_string())),
+                                            ChannelRowEvent::RemoveFromGroup => assign_group = Some((None, cid.to_string())),
+                                            ChannelRowEvent::None => {}
+                                        }
                                     }
                                 }
-                            }
+                            });
                         });
+                    }
                 }
 
                 // Ungrouped Channels
@@ -3337,19 +3546,30 @@ fn render_chat_view(
                         ChannelRowEvent::Select => select_key = Some(ch.key.clone()),
                         ChannelRowEvent::Close => close_key = Some(ch.key.clone()),
                         ChannelRowEvent::TogglePin => toggle_pin_chan = Some(cid.to_string()),
-                        ChannelRowEvent::MoveToGroup(gid) => assign_group = Some((gid, cid.to_string())),
+                        ChannelRowEvent::MoveToGroup(gid) => assign_group = Some((Some(gid), cid.to_string())),
+                        ChannelRowEvent::RemoveFromGroup => assign_group = Some((None, cid.to_string())),
                         ChannelRowEvent::None => {}
                     }
                 }
 
                 if let Some(op) = drag_tracker.finish(ctx, palette) {
                     match op.kind {
-                        SidebarDragKind::Private => {
+                        SidebarDragKind::Private(_) => {
                             sess.reorder_private_conversation(
                                 &op.from_key,
                                 &op.to_key,
                                 op.insert_after,
                             );
+                        }
+                        SidebarDragKind::PrivateFolder => {
+                            if crate::chat::sidebar_folders::reorder_groups_vec(
+                                &mut sess.char_settings.pm_groups,
+                                &op.from_key,
+                                &op.to_key,
+                                op.insert_after,
+                            ) {
+                                sess.save_char_settings();
+                            }
                         }
                         SidebarDragKind::Channel(_) => {
                             sess.reorder_channel_conversation(
@@ -3357,6 +3577,16 @@ fn render_chat_view(
                                 &op.to_key,
                                 op.insert_after,
                             );
+                        }
+                        SidebarDragKind::ChannelFolder => {
+                            if crate::chat::sidebar_folders::reorder_groups_vec(
+                                &mut sess.char_settings.channel_groups,
+                                &op.from_key,
+                                &op.to_key,
+                                op.insert_after,
+                            ) {
+                                sess.save_char_settings();
+                            }
                         }
                     }
                 }
@@ -3374,6 +3604,24 @@ fn render_chat_view(
                     }
                     sess.save_char_settings();
                 }
+                if let Some(gid) = toggle_pm_folder_collapse {
+                    if let Some(g) = sess.char_settings.pm_groups.iter_mut().find(|g| g.id == gid) {
+                        g.collapsed = !g.collapsed;
+                        sess.save_char_settings();
+                    }
+                }
+                if let Some(gid) = delete_pm_folder {
+                    sess.char_settings.pm_groups.retain(|g| g.id != gid);
+                    sess.save_char_settings();
+                }
+                if let Some((gid, partner)) = assign_pm_group {
+                    crate::chat::sidebar_folders::move_item_to_group(
+                        &mut sess.char_settings.pm_groups,
+                        gid.as_deref(),
+                        &partner,
+                    );
+                    sess.save_char_settings();
+                }
                 if let Some(cid) = toggle_pin_chan {
                     if sess.char_settings.pinned_channels.iter().any(|x| x.eq_ignore_ascii_case(&cid)) {
                         sess.char_settings.pinned_channels.retain(|x| !x.eq_ignore_ascii_case(&cid));
@@ -3382,13 +3630,22 @@ fn render_chat_view(
                     }
                     sess.save_char_settings();
                 }
-                if let Some((gid, cid)) = assign_group {
-                    for g in &mut sess.char_settings.channel_groups {
-                        g.channels.retain(|c| !c.eq_ignore_ascii_case(&cid));
-                        if g.id == gid {
-                            g.channels.push(cid.clone());
-                        }
+                if let Some(gid) = toggle_ch_folder_collapse {
+                    if let Some(g) = sess.char_settings.channel_groups.iter_mut().find(|g| g.id == gid) {
+                        g.collapsed = !g.collapsed;
+                        sess.save_char_settings();
                     }
+                }
+                if let Some(gid) = delete_ch_folder {
+                    sess.char_settings.channel_groups.retain(|g| g.id != gid);
+                    sess.save_char_settings();
+                }
+                if let Some((gid, cid)) = assign_group {
+                    crate::chat::sidebar_folders::move_item_to_group(
+                        &mut sess.char_settings.channel_groups,
+                        gid.as_deref(),
+                        &cid,
+                    );
                     sess.save_char_settings();
                 }
             });

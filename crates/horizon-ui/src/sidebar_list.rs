@@ -14,9 +14,14 @@ const DRAG_ACTIVATE_DIST: f32 = 5.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidebarDragKind {
-    Private,
-    /// `None` = ungrouped channels, `Some(group_id)` = channels inside that group.
+    /// `None` = ungrouped PMs, `Some(group_id)` = PMs inside that folder.
+    Private(Option<String>),
+    /// Reordering PM folders themselves.
+    PrivateFolder,
+    /// `None` = ungrouped channels, `Some(group_id)` = channels inside that folder.
     Channel(Option<String>),
+    /// Reordering channel folders themselves.
+    ChannelFolder,
 }
 
 #[derive(Debug, Clone)]
@@ -187,7 +192,7 @@ impl SidebarDragTracker {
     }
 }
 
-fn paint_drop_indicator(painter: &egui::Painter, row_rect: Rect, insert_after: bool, col: Color32) {
+pub(crate) fn paint_drop_indicator(painter: &egui::Painter, row_rect: Rect, insert_after: bool, col: Color32) {
     let y = if insert_after {
         row_rect.max.y + 1.5
     } else {
@@ -206,6 +211,7 @@ pub enum ChannelRowEvent {
     Close,
     TogglePin,
     MoveToGroup(String),
+    RemoveFromGroup,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,7 +255,7 @@ pub fn render_channel_row(
         .interact(close_rect, row_resp.id.with("close"), Sense::click())
         .on_hover_text("Leave channel");
 
-    let drag_kind = SidebarDragKind::Channel(group_id);
+    let drag_kind = SidebarDragKind::Channel(group_id.clone());
     let sub_down = pin_resp.is_pointer_button_down_on() || close_resp.is_pointer_button_down_on();
     let drop_hint = drag.track_row(
         drag_kind.clone(),
@@ -426,10 +432,17 @@ pub fn render_channel_row(
             ui.close_menu();
         }
         for g in groups {
-            if ui.button(format!("Move to group '{}'", g.name)).clicked() {
+            if group_id.as_deref() == Some(g.id.as_str()) {
+                continue;
+            }
+            if ui.button(format!("Move to folder '{}'", g.name)).clicked() {
                 event = ChannelRowEvent::MoveToGroup(g.id.clone());
                 ui.close_menu();
             }
+        }
+        if group_id.is_some() && ui.button("Remove from folder").clicked() {
+            event = ChannelRowEvent::RemoveFromGroup;
+            ui.close_menu();
         }
         if ui.button("Leave Channel").clicked() {
             event = ChannelRowEvent::Close;
@@ -447,6 +460,8 @@ pub enum PmRowEvent {
     Close,
     TogglePin,
     OpenProfile,
+    MoveToGroup(String),
+    RemoveFromGroup,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -464,6 +479,8 @@ pub fn render_pm_card(
     general: &GeneralSettings,
     palette: &ThemePalette,
     images: &mut ImageCache,
+    groups: &[ChannelGroup],
+    group_id: Option<String>,
     drag: &mut SidebarDragTracker,
 ) -> PmRowEvent {
     let mut event = PmRowEvent::None;
@@ -488,15 +505,16 @@ pub fn render_pm_card(
         .interact(close_rect, row_resp.id.with("pm_close"), Sense::click())
         .on_hover_text("Close PM");
 
+    let drag_kind = SidebarDragKind::Private(group_id.clone());
     let drop_hint = drag.track_row(
-        SidebarDragKind::Private,
+        drag_kind.clone(),
         conv_key,
         display_name,
         row_rect,
         &row_resp,
         close_resp.is_pointer_button_down_on(),
     );
-    let is_being_dragged = drag.is_dragging_source(&SidebarDragKind::Private, conv_key);
+    let is_being_dragged = drag.is_dragging_source(&drag_kind, conv_key);
 
     let row_hovered = !drag.is_dragging() && (row_resp.hovered() || close_resp.hovered());
     let unread_fill = if palette.dark {
@@ -722,6 +740,19 @@ pub fn render_pm_card(
         }
         if ui.button("View Profile").clicked() {
             event = PmRowEvent::OpenProfile;
+            ui.close_menu();
+        }
+        for g in groups {
+            if group_id.as_deref() == Some(g.id.as_str()) {
+                continue;
+            }
+            if ui.button(format!("Move to folder '{}'", g.name)).clicked() {
+                event = PmRowEvent::MoveToGroup(g.id.clone());
+                ui.close_menu();
+            }
+        }
+        if group_id.is_some() && ui.button("Remove from folder").clicked() {
+            event = PmRowEvent::RemoveFromGroup;
             ui.close_menu();
         }
         if ui.button("Close PM").clicked() {
